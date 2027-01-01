@@ -1,4 +1,5 @@
-import * as E from './engine.js?v=1';
+import * as E from './engine.js?v=2';
+import * as N from './nutrition.js?v=2';
 
 const KEY = 'hyp_v1';
 
@@ -28,7 +29,8 @@ function blank() {
     walks: {},
     bw: [],
     waist: [],
-    cfg: { goal: E.DEFAULT_GOAL },
+    cfg: { goal: E.DEFAULT_GOAL, goalRate: N.DEFAULT_GOAL_RATE, protein: N.DEFAULT_PROTEIN },
+    fuel: { target: null, entries: [], regulars: [], checkins: [] },
     createdAt: Date.now(),
   };
 }
@@ -129,11 +131,13 @@ function closeSheet() {
   const root = $('sheetRoot');
   root.style.display = 'none';
   root.innerHTML = '';
+  fuelUI = null;
 }
 
 function navHtml() {
   const items = [
     ['today', 'Today'],
+    ['fuel', 'Fuel'],
     ['progress', 'Progress'],
     ['program', 'Program'],
   ];
@@ -202,7 +206,6 @@ function todayHtml() {
       : `<button class="btn accent" data-act="start" style="margin-top:14px">Start ${s.name}</button>`}
 
     ${stepsCardHtml()}
-    ${bwCardHtml()}
   </div>
   ${navHtml()}`;
 }
@@ -575,6 +578,340 @@ function progressHtml() {
   ${navHtml()}`;
 }
 
+/* --------------------------------------------------------------------- fuel */
+
+let fuelUI = null; // open add-food / check-in sheet state
+
+function bwNow() {
+  const list = bwSorted();
+  return list.length ? list[list.length - 1].kg : 84;
+}
+
+function fuelToday() {
+  return N.dateKey(new Date());
+}
+
+function mealName(id) {
+  const m = N.MEALS.find((x) => x.id === id);
+  return m ? m.name : '';
+}
+
+function autoSlot() {
+  const h = new Date().getHours();
+  if (h < 10) return 'breakfast';
+  if (h < 15) return 'lunch';
+  if (h < 21) return 'dinner';
+  return 'snacks';
+}
+
+function fuelTarget() {
+  if (!state.fuel.target) {
+    state.fuel.target = N.startingTarget(bwNow(), state.cfg.goalRate || N.DEFAULT_GOAL_RATE, state.cfg.protein || N.DEFAULT_PROTEIN);
+  }
+  return state.fuel.target;
+}
+
+function fuelBarLine(label, val, target, unit) {
+  const pct = target ? clamp((val / target) * 100, 0, 100) : 0;
+  const over = target && val > target;
+  return `<div class="fbar">
+    <span class="fbar-l">${label}</span>
+    <span class="fbar-t">${E.fmt(Math.round(val))}${unit ? ' ' + unit : ''} <i>/ ${E.fmt(target)}</i></span>
+    <span class="fbar-b"><i class="${over ? 'over' : ''}" style="width:${pct}%"></i></span>
+  </div>`;
+}
+
+function mealBlockHtml(id) {
+  const today = fuelToday();
+  const items = N.entriesOn(state.fuel.entries, today, id);
+  const tot = N.dayTotals(items, today);
+  return `<div class="meal">
+    <div class="meal-head">
+      <span class="meal-name">${mealName(id)}</span>
+      <span class="meal-meta">${items.length ? `${tot.kcal} kcal · ${E.fmt(tot.p)} g P` : ''}</span>
+      <span class="meal-btns">
+        ${items.length ? `<button class="mini" data-act="fuel-save" data-slot="${id}">Save</button>` : ''}
+        <button class="mini add" data-act="fuel-add" data-slot="${id}">+ Add</button>
+      </span>
+    </div>
+    ${items
+      .map(
+        (e) => `<div class="frow">
+          <span class="fname">${esc(e.name)}${e.qty ? ` <i>${esc(e.qty)}</i>` : ''}</span>
+          <span class="fmac">${e.kcal} kcal · ${E.fmt(e.p)} P</span>
+          <button class="xdel" data-act="fuel-del" data-id="${e.id}" aria-label="Remove">×</button>
+        </div>`
+      )
+      .join('')}
+  </div>`;
+}
+
+function checkinCardHtml() {
+  const today = fuelToday();
+  const f = state.fuel;
+  const last = f.checkins[f.checkins.length - 1] || null;
+  const calc = N.expenditureCalc(state, today, last ? last.exp : null);
+  const tr = N.trendNow(state.bw);
+  const due = !last || N.daysBetween(last.date, today) >= 7;
+
+  if (calc.ready && due) {
+    const nextKcal = N.targetKcal(calc.exp, state.cfg.goalRate || N.DEFAULT_GOAL_RATE);
+    return `<div class="card">
+      <div class="section-label">Check-in <b>ready</b></div>
+      <div class="coach-lines">
+        <div class="coach-line"><span>Expenditure</span><b>${calc.exp.toLocaleString()} kcal/day</b></div>
+        <div class="coach-line"><span>Average intake</span><b>${calc.avgIntake.toLocaleString()} kcal/day</b></div>
+        <div class="coach-line"><span>Weight trend</span><b>${calc.trendKgWk > 0 ? '+' : ''}${E.fmt(calc.trendKgWk)} kg/wk${tr ? ` · at ${E.fmt(tr.trend)} kg` : ''}</b></div>
+        <div class="coach-line"><span>New target</span><b>${nextKcal.toLocaleString()} kcal${nextKcal !== f.target.kcal ? ` (was ${f.target.kcal.toLocaleString()})` : ' · no change'}</b></div>
+      </div>
+      ${calc.partialDays ? `<p class="steps-note">${calc.partialDays} logged day${calc.partialDays === 1 ? '' : 's'} under 800 kcal. Half-logged days pull the estimate down, so log the whole day or skip it.</p>` : ''}
+      <div class="card-foot"><button class="btn ghost" data-act="checkin-run">Run check-in</button></div>
+    </div>`;
+  }
+  if (calc.ready && last) {
+    const inDays = 7 - N.daysBetween(last.date, today);
+    return `<div class="card">
+      <div class="section-label">Check-in <b>next in ${inDays} day${inDays === 1 ? '' : 's'}</b></div>
+      <div class="coach-lines">
+        <div class="coach-line"><span>Expenditure at last check-in</span><b>${last.exp.toLocaleString()} kcal/day</b></div>
+        <div class="coach-line"><span>Target</span><b>${f.target.kcal.toLocaleString()} kcal</b></div>
+        <div class="coach-line"><span>Weight trend then</span><b>${last.trendKgWk > 0 ? '+' : ''}${E.fmt(last.trendKgWk)} kg/wk</b></div>
+      </div>
+    </div>`;
+  }
+  return `<div class="card">
+    <div class="section-label">Check-in <b>building the estimate</b></div>
+    <div class="coach-lines">
+      <div class="coach-line"><span>Days logged, last ${N.WINDOW_DAYS}</span><b>${calc.loggedDays} of ${N.WINDOW_DAYS}</b></div>
+      <div class="coach-line"><span>Days logged, last 7</span><b>${calc.last7} of 7</b></div>
+      <div class="coach-line"><span>Weigh-in span</span><b>${calc.weighSpan} days</b></div>
+    </div>
+    <p class="steps-note">Expenditure comes from your food log and your weight trend. Still short of: ${esc(calc.reasons.join(', ') || 'a few more days')}. Until then the target is the starting estimate at ${state.cfg.goalRate || N.DEFAULT_GOAL_RATE} kg a week.</p>
+  </div>`;
+}
+
+function fuelHtml() {
+  const tgt = fuelTarget();
+  const today = fuelToday();
+  const t = N.dayTotals(state.fuel.entries, today);
+  const left = tgt.kcal - t.kcal;
+  const hit = N.proteinHits(state.fuel.entries, tgt.p, today, 7);
+  const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  return `<div class="wrap">
+    <div class="top">
+      <div class="top-inner">
+        <div>
+          <div class="eyebrow">Fuel · ${dateLabel}</div>
+          <h1 class="phase-title">${left >= 0 ? `${Math.round(left).toLocaleString()} kcal left` : `${Math.abs(Math.round(left)).toLocaleString()} kcal over`}</h1>
+          <div class="phase-sub">protein ${E.fmt(Math.round(t.p))} / ${tgt.p} g · ${t.kcal.toLocaleString()} eaten of ${tgt.kcal.toLocaleString()}</div>
+        </div>
+        <div class="block-tag">${tgt.kcal}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-label">Today <b>${hit.hit}/${hit.logged} protein days this week</b></div>
+      <div class="fbars">
+        ${fuelBarLine('Calories', t.kcal, tgt.kcal, '')}
+        ${fuelBarLine('Protein', t.p, tgt.p, 'g')}
+        ${fuelBarLine('Carbs', t.c, tgt.c, 'g')}
+        ${fuelBarLine('Fat', t.f, tgt.f, 'g')}
+      </div>
+    </div>
+
+    <div class="card">${N.MEALS.map((m) => mealBlockHtml(m.id)).join('')}</div>
+
+    ${checkinCardHtml()}
+    ${bwCardHtml()}
+    ${stepsCardHtml()}
+  </div>
+  ${navHtml()}`;
+}
+
+/* ------------------------------------------------------- food logging sheets */
+
+function paintFuelResults() {
+  const box = $('fuelResults');
+  if (!box || !fuelUI) return;
+  const q = fuelUI.q || '';
+  const rows = N.searchFoods(q, 40);
+  fuelUI.results = rows;
+  const ql = q.trim().toLowerCase();
+  const regs = (state.fuel.regulars || []).filter((r) => !ql || r.n.toLowerCase().includes(ql));
+  box.innerHTML = `
+    ${regs.length ? `<div class="sheet-h">Regulars</div>${regs
+      .map(
+        (r) => `<button class="srow" data-act="fuel-regular" data-id="${r.id}"><span class="sname">${esc(r.n)}</span><span class="smac">${r.k} kcal · ${E.fmt(r.p)} P</span></button>`
+      )
+      .join('')}` : ''}
+    <div class="sheet-h">${q ? 'Results' : 'Common foods'}</div>
+    ${rows
+      .map(
+        (f, i) => `<button class="srow" data-act="fuel-pick" data-i="${i}"><span class="sname">${esc(f.n)}</span><span class="smac">${f.k} kcal · ${E.fmt(f.p)} P /100g</span></button>`
+      )
+      .join('')}
+    ${rows.length ? '' : '<div class="empty">No match. Use Quick add.</div>'}
+  `;
+}
+
+function paintQtyPreview() {
+  const box = $('fuelPreview');
+  const input = $('fuelG');
+  if (!box || !fuelUI || !fuelUI.item) return;
+  const g = parseFloat(input ? input.value : fuelUI.g) || 0;
+  const p = N.portion(fuelUI.item, g);
+  box.innerHTML = `${E.fmt(g)} g · <b>${p.kcal} kcal</b> · ${E.fmt(p.p)} P · ${E.fmt(p.c)} C · ${E.fmt(p.f)} F`;
+}
+
+function renderFuelSheet() {
+  if (!fuelUI) return closeSheet();
+  const root = $('sheetRoot');
+  root.style.display = 'block';
+
+  if (fuelUI.step === 'search') {
+    root.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet tall">
+      <h3>Add to ${mealName(fuelUI.slot)}</h3>
+      <input id="fuelQ" class="search" data-act="fuel-q" type="search" autocomplete="off" placeholder="Search 7,700 foods: steak, egg, chicken" value="${esc(fuelUI.q || '')}" />
+      <div id="fuelResults"></div>
+      <div class="btn-row">
+        <button class="btn ghost" data-act="fuel-quick">Quick add</button>
+        <button class="btn ghost" data-act="close-sheet">Close</button>
+      </div>
+    </div></div>`;
+    paintFuelResults();
+    const el = $('fuelQ');
+    if (el) el.focus();
+    return;
+  }
+
+  if (fuelUI.step === 'qty') {
+    const it = fuelUI.item;
+    const serve = it.serve
+      ? `<button class="chip" data-act="fuel-serve" data-g="${it.serve[1]}">${esc(it.serve[0])} · ${it.serve[1]} g</button>`
+      : '';
+    root.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet">
+      <h3>${esc(it.n)}</h3>
+      <p class="macro-line">per 100 g: ${it.k} kcal · ${E.fmt(it.p)} P · ${E.fmt(it.c)} C · ${E.fmt(it.f)} F</p>
+      <div class="qty-row">
+        <input id="fuelG" data-act="fuel-g" type="number" inputmode="decimal" step="5" min="0" value="${fuelUI.g}" />
+        <span class="qty-u">g</span>
+      </div>
+      <div class="qty-quick">${serve}<button class="chip" data-act="fuel-serve" data-g="100">100 g</button></div>
+      <div id="fuelPreview" class="qty-preview"></div>
+      <div class="btn-row">
+        <button class="btn ghost" data-act="fuel-back">Back</button>
+        <button class="btn accent" data-act="fuel-add-confirm">Add</button>
+      </div>
+    </div></div>`;
+    paintQtyPreview();
+    return;
+  }
+
+  if (fuelUI.step === 'quick') {
+    root.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet">
+      <h3>Quick add to ${mealName(fuelUI.slot)}</h3>
+      <p>For a meal you can estimate. Calories are the only required field.</p>
+      <div class="field"><label>Name</label><input id="qName" placeholder="e.g. Pub steak sandwich" /></div>
+      <div class="qf-row">
+        <div class="field"><label>Calories</label><input id="qKcal" type="number" inputmode="numeric" placeholder="kcal" /></div>
+        <div class="field"><label>Protein g</label><input id="qP" type="number" inputmode="decimal" placeholder="g" /></div>
+      </div>
+      <div class="qf-row">
+        <div class="field"><label>Carbs g</label><input id="qC" type="number" inputmode="decimal" placeholder="optional" /></div>
+        <div class="field"><label>Fat g</label><input id="qF" type="number" inputmode="decimal" placeholder="optional" /></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn ghost" data-act="fuel-back">Back</button>
+        <button class="btn accent" data-act="fuel-quick-add">Add</button>
+      </div>
+    </div></div>`;
+    return;
+  }
+
+  if (fuelUI.step === 'save') {
+    root.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet">
+      <h3>Save as a regular</h3>
+      <p>One tap in the log next time you eat the same thing.</p>
+      <div class="field"><label>Name</label><input id="regName" placeholder="e.g. Pub steak and chips" value="${esc(fuelUI.defaultName || '')}" /></div>
+      <div class="btn-row">
+        <button class="btn ghost" data-act="close-sheet">Cancel</button>
+        <button class="btn accent" data-act="fuel-save-confirm">Save</button>
+      </div>
+    </div></div>`;
+    const el = $('regName');
+    if (el) el.focus();
+    return;
+  }
+
+  if (fuelUI.step === 'checkin') {
+    const { calc, newT } = fuelUI;
+    root.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet">
+      <h3>Weekly check-in</h3>
+      <div class="coach-lines">
+        <div class="coach-line"><span>Expenditure</span><b>${calc.exp.toLocaleString()} kcal/day</b></div>
+        <div class="coach-line"><span>Average intake</span><b>${calc.avgIntake.toLocaleString()} kcal/day</b></div>
+        <div class="coach-line"><span>Weight trend</span><b>${calc.trendKgWk > 0 ? '+' : ''}${E.fmt(calc.trendKgWk)} kg/wk</b></div>
+        <div class="coach-line"><span>New target</span><b>${newT.kcal.toLocaleString()} kcal · ${newT.p} P · ${newT.c} C · ${newT.f} F</b></div>
+      </div>
+      <p>${newT.kcal === state.fuel.target.kcal ? 'The target stays where it is.' : `Target moves from ${state.fuel.target.kcal.toLocaleString()} to ${newT.kcal.toLocaleString()} kcal.`}</p>
+      <div class="btn-row">
+        <button class="btn ghost" data-act="close-sheet">Not yet</button>
+        <button class="btn accent" data-act="confirm-checkin">Apply</button>
+      </div>
+    </div></div>`;
+    return;
+  }
+}
+
+function entryId() {
+  return 'e' + Date.now() + Math.floor(Math.random() * 1000);
+}
+
+function addEntry(fields) {
+  const today = fuelToday();
+  state.fuel.entries.push({
+    id: entryId(),
+    date: today,
+    slot: fields.slot,
+    name: fields.name,
+    qty: fields.qty || '',
+    kcal: Math.round(fields.kcal || 0),
+    p: Math.round((fields.p || 0) * 10) / 10,
+    c: Math.round((fields.c || 0) * 10) / 10,
+    f: Math.round((fields.f || 0) * 10) / 10,
+  });
+  save();
+}
+
+function checkinPrompt() {
+  const today = fuelToday();
+  const last = state.fuel.checkins[state.fuel.checkins.length - 1] || null;
+  const calc = N.expenditureCalc(state, today, last ? last.exp : null);
+  if (!calc.ready) return toast('Not enough data yet');
+  const nextKcal = N.targetKcal(calc.exp, state.cfg.goalRate || N.DEFAULT_GOAL_RATE);
+  const newT = N.macrosFor(nextKcal, state.cfg.protein || N.DEFAULT_PROTEIN, bwNow());
+  fuelUI = { step: 'checkin', calc, newT };
+  renderFuelSheet();
+}
+
+function confirmCheckin() {
+  if (!fuelUI || fuelUI.step !== 'checkin') return;
+  const { calc, newT } = fuelUI;
+  state.fuel.checkins.push({
+    date: fuelToday(),
+    exp: calc.exp,
+    avgIntake: calc.avgIntake,
+    trendKgWk: calc.trendKgWk,
+    target: newT.kcal,
+  });
+  state.fuel.target = newT;
+  fuelUI = null;
+  save();
+  closeSheet();
+  render(true);
+  toast(`Target set to ${newT.kcal} kcal`);
+}
+
 /* ------------------------------------------------------------------ program */
 
 function programHtml() {
@@ -634,6 +971,16 @@ function programHtml() {
         <span class="k">Goal weight<small>Drives the bodyweight bar</small></span>
         <input type="number" inputmode="decimal" step="0.1" data-act="cfg-goal" value="${state.cfg.goal}" placeholder="kg" />
       </div>
+      <div class="row">
+        <span class="k">Cut rate<small>Target loss per week, set at check-in</small></span>
+        <select data-act="cfg-rate">
+          ${[0.25, 0.5, 0.75].map((v) => `<option value="${v}" ${(+state.cfg.goalRate || 0.5) === v ? 'selected' : ''}>${v} kg/wk</option>`).join('')}
+        </select>
+      </div>
+      <div class="row">
+        <span class="k">Protein target<small>Grams per day</small></span>
+        <input type="number" inputmode="numeric" step="5" data-act="cfg-protein" value="${state.cfg.protein || N.DEFAULT_PROTEIN}" placeholder="g" />
+      </div>
       <div class="row"><span class="k">Step floor<small>Daily target on the Steps card</small></span><span class="v">${E.STEP_FLOOR.toLocaleString()}</span></div>
     </div>
 
@@ -655,7 +1002,7 @@ function programHtml() {
     </div>
     <input type="file" id="importFile" accept="application/json" style="display:none" />
 
-    <p class="foot">HYPERTROPHY · ${E.PROGRAM_VERSION}</p>
+    <p class="foot">HYPERTROPHY · APP v2 · PROGRAM ${E.PROGRAM_VERSION}</p>
   </div>
   ${navHtml()}`;
 }
@@ -670,6 +1017,7 @@ function render(keepScroll) {
   if (screen === 'session' && !state.draft) screen = 'today';
 
   if (screen === 'today') view().innerHTML = todayHtml();
+  else if (screen === 'fuel') view().innerHTML = fuelHtml();
   else if (screen === 'session') view().innerHTML = sessionHtml();
   else if (screen === 'done') view().innerHTML = doneHtml();
   else if (screen === 'progress') view().innerHTML = progressHtml();
@@ -879,6 +1227,96 @@ document.addEventListener('click', (e) => {
     toast('Waist logged');
     return;
   }
+  if (act === 'fuel-add') {
+    const slot = t.dataset.slot === 'auto' ? autoSlot() : t.dataset.slot;
+    fuelUI = { step: 'search', slot, q: '' };
+    renderFuelSheet();
+    return;
+  }
+  if (act === 'fuel-pick') {
+    const item = fuelUI && fuelUI.results ? fuelUI.results[+t.dataset.i] : null;
+    if (!item) return;
+    fuelUI = { step: 'qty', slot: fuelUI.slot, item, g: item.serve ? item.serve[1] : 100, q: fuelUI.q };
+    renderFuelSheet();
+    return;
+  }
+  if (act === 'fuel-serve') {
+    fuelUI.g = +t.dataset.g;
+    const inp = $('fuelG');
+    if (inp) inp.value = fuelUI.g;
+    paintQtyPreview();
+    return;
+  }
+  if (act === 'fuel-back') {
+    fuelUI = { step: 'search', slot: fuelUI.slot, q: fuelUI.q || '' };
+    renderFuelSheet();
+    return;
+  }
+  if (act === 'fuel-add-confirm') {
+    const it = fuelUI.item;
+    const g = parseFloat(($('fuelG') || {}).value) || 0;
+    if (!(g > 0)) return toast('Enter grams');
+    const pr = N.portion(it, g);
+    addEntry({ slot: fuelUI.slot, name: it.n, qty: `${E.fmt(g)} g`, kcal: pr.kcal, p: pr.p, c: pr.c, f: pr.f });
+    fuelUI = null;
+    closeSheet();
+    render(true);
+    return;
+  }
+  if (act === 'fuel-quick') {
+    fuelUI = { step: 'quick', slot: fuelUI.slot };
+    renderFuelSheet();
+    return;
+  }
+  if (act === 'fuel-quick-add') {
+    const name = (($('qName') || {}).value || '').trim() || 'Quick add';
+    const kcal = parseFloat(($('qKcal') || {}).value);
+    if (!(kcal > 0)) return toast('Calories required');
+    const pr = parseFloat(($('qP') || {}).value) || 0;
+    const cc = parseFloat(($('qC') || {}).value) || 0;
+    const ff = parseFloat(($('qF') || {}).value) || 0;
+    addEntry({ slot: fuelUI.slot, name, qty: '', kcal, p: pr, c: cc, f: ff });
+    fuelUI = null;
+    closeSheet();
+    render(true);
+    return;
+  }
+  if (act === 'fuel-del') {
+    state.fuel.entries = state.fuel.entries.filter((x) => x.id !== t.dataset.id);
+    save();
+    render(true);
+    return;
+  }
+  if (act === 'fuel-regular') {
+    const r = (state.fuel.regulars || []).find((x) => x.id === t.dataset.id);
+    if (!r) return;
+    addEntry({ slot: fuelUI.slot, name: r.n, qty: '', kcal: r.k, p: r.p, c: r.c, f: r.f });
+    fuelUI = null;
+    closeSheet();
+    render(true);
+    toast(`Added ${r.n}`);
+    return;
+  }
+  if (act === 'fuel-save') {
+    fuelUI = { step: 'save', slot: t.dataset.slot, defaultName: '' };
+    renderFuelSheet();
+    return;
+  }
+  if (act === 'fuel-save-confirm') {
+    const name = (($('regName') || {}).value || '').trim();
+    if (!name) return toast('Name it first');
+    const totals = N.dayTotals(N.entriesOn(state.fuel.entries, fuelToday(), fuelUI.slot), fuelToday());
+    state.fuel.regulars = state.fuel.regulars || [];
+    state.fuel.regulars.push({ id: 'r' + Date.now(), n: name, k: totals.kcal, p: totals.p, c: totals.c, f: totals.f });
+    fuelUI = null;
+    save();
+    closeSheet();
+    render(true);
+    toast('Regular saved');
+    return;
+  }
+  if (act === 'checkin-run') return checkinPrompt();
+  if (act === 'confirm-checkin') return confirmCheckin();
   if (act === 'export') return exportData();
   if (act === 'import') return importData();
   if (act === 'reset') {
@@ -904,8 +1342,23 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('input', (e) => {
   const t = e.target.closest('[data-act]');
-  if (!t || !state.draft) return;
+  if (!t) return;
   const act = t.dataset.act;
+  if (act === 'fuel-q') {
+    if (fuelUI) {
+      fuelUI.q = t.value;
+      paintFuelResults();
+    }
+    return;
+  }
+  if (act === 'fuel-g') {
+    if (fuelUI) {
+      fuelUI.g = parseFloat(t.value) || 0;
+      paintQtyPreview();
+    }
+    return;
+  }
+  if (!state.draft) return;
   if (act !== 'sw' && act !== 'sr') return;
   const exId = t.dataset.ex;
   const i = +t.dataset.i;
@@ -949,6 +1402,23 @@ document.addEventListener('change', (e) => {
     }
     return;
   }
+  if (act === 'cfg-rate') {
+    state.cfg.goalRate = parseFloat(t.value) || N.DEFAULT_GOAL_RATE;
+    save();
+    render(true);
+    return;
+  }
+  if (act === 'cfg-protein') {
+    const v = parseFloat(t.value);
+    if (v > 0) {
+      state.cfg.protein = v;
+      const tgt = fuelTarget();
+      state.fuel.target = N.macrosFor(tgt.kcal, v, bwNow());
+      save();
+      render(true);
+    }
+    return;
+  }
 });
 
 document.addEventListener('change', (e) => {
@@ -969,6 +1439,15 @@ function init() {
   if (!state.walks) state.walks = {};
   if (!state.loads) state.loads = {};
   if (!state.cfg) state.cfg = { goal: E.DEFAULT_GOAL };
+  if (state.cfg.goalRate == null) state.cfg.goalRate = N.DEFAULT_GOAL_RATE;
+  if (state.cfg.protein == null) state.cfg.protein = N.DEFAULT_PROTEIN;
+  if (!state.fuel) state.fuel = { target: null, entries: [], regulars: [], checkins: [] };
+  if (!Array.isArray(state.fuel.entries)) state.fuel.entries = [];
+  if (!Array.isArray(state.fuel.regulars)) state.fuel.regulars = [];
+  if (!Array.isArray(state.fuel.checkins)) state.fuel.checkins = [];
+  if (!state.fuel.target) {
+    state.fuel.target = N.startingTarget(bwNow(), state.cfg.goalRate, state.cfg.protein);
+  }
   save();
   render();
   setInterval(tickElapsed, 1000);

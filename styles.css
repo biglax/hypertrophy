@@ -444,7 +444,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   max-width: 540px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   height: var(--nav-h);
 }
 .nav button {
@@ -509,3 +509,49 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
 .foot { margin: 34px 0 8px; text-align: center; font-size: 10px; color: #6d737c; letter-spacing: 0.08em; }
+
+/* ---------- fuel ---------- */
+.fbars { padding: 8px 18px 16px; display: grid; gap: 10px; }
+.fbar { display: grid; grid-template-columns: 62px 1fr; align-items: center; gap: 8px; }
+.fbar-l { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 700; }
+.fbar-t { font-family: var(--mono); font-size: 11px; color: var(--muted); text-align: right; }
+.fbar-t i { color: var(--dim); font-style: normal; }
+.fbar-b { grid-column: 1 / -1; height: 4px; background: var(--s2); border-radius: 4px; overflow: hidden; }
+.fbar-b i { display: block; height: 100%; background: var(--accent); }
+.fbar-b i.over { background: #ff9f0a; }
+
+.meal { border-bottom: 1px solid var(--line); padding: 12px 18px 10px; }
+.meal:last-child { border-bottom: 0; }
+.meal-head { display: flex; align-items: center; gap: 10px; }
+.meal-name { font-size: 14px; font-weight: 700; }
+.meal-meta { font-family: var(--mono); font-size: 11px; color: var(--dim); flex: 1; text-align: right; }
+.meal-btns { display: flex; gap: 6px; }
+.mini { font-size: 11px; font-weight: 700; color: var(--muted); border: 1px solid var(--line2); border-radius: 999px; padding: 6px 12px; }
+.mini.add { color: var(--text); }
+.frow { display: flex; align-items: center; gap: 8px; padding-top: 8px; }
+.fname { flex: 1; font-size: 13px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fname i { color: var(--dim); font-style: normal; font-family: var(--mono); font-size: 11px; }
+.fmac { font-family: var(--mono); font-size: 11px; color: var(--dim); white-space: nowrap; }
+.xdel { width: 30px; height: 30px; font-size: 18px; color: var(--dim); line-height: 1; flex: 0 0 auto; }
+
+.coach-lines { padding: 6px 18px 12px; display: grid; gap: 8px; }
+.coach-line { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); }
+.coach-line b { font-family: var(--mono); font-size: 12px; color: var(--text); font-weight: 600; text-align: right; }
+.card-foot { padding: 0 18px 16px; }
+
+.sheet.tall { max-height: 88vh; display: flex; flex-direction: column; }
+.sheet.tall #fuelResults { overflow-y: auto; flex: 1; min-height: 120px; max-height: 46vh; margin-top: 10px; }
+.search { width: 100%; min-height: 46px; padding: 10px 12px; font-size: 16px; }
+.sheet-h { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); font-weight: 700; margin: 12px 0 2px; }
+.srow { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; padding: 11px 2px; border-bottom: 1px solid var(--line); }
+.sname { font-size: 13px; color: var(--text); flex: 1; min-width: 0; }
+.smac { font-family: var(--mono); font-size: 11px; color: var(--dim); white-space: nowrap; }
+.macro-line { margin: 0 0 12px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+.qty-row { display: flex; align-items: center; gap: 10px; }
+.qty-row input { flex: 1; min-height: 52px; font-family: var(--mono); font-size: 24px; text-align: center; }
+.qty-u { font-size: 14px; color: var(--muted); }
+.qty-quick { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.chip { font-size: 12px; font-weight: 600; color: var(--text); border: 1px solid var(--line2); border-radius: 999px; padding: 8px 12px; }
+.qty-preview { margin-top: 12px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.qty-preview b { color: var(--text); }
+.qf-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
