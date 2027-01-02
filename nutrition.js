@@ -1,6 +1,6 @@
 // Fuel engine: food search, day totals, weight trend, expenditure estimate, targets.
 // Pure functions, no DOM. Tests in tests/fuel.test.mjs.
-import { COMMON, FOODS } from './foods.js?v=2';
+import { COMMON, FOODS } from './foods.js?v=3';
 
 export const ENERGY_PER_KG = 7700; // blended fat/lean energy density of body weight change (kcal/kg)
 export const DEFAULT_GOAL_RATE = 0.5; // kg per week, loss

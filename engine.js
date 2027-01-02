@@ -1,7 +1,15 @@
 // Hypertrophy coach engine: program data and pure progression math.
 // No DOM, no storage. Tests live in tests/selftest.mjs.
 
-export const PROGRAM_VERSION = 'v1';
+export const PROGRAM_VERSION = 'v2';
+
+// RIR-driven progression
+//   easy      -> last set RIR >= EASY_RIR  (rep target climbs, or a double jump at the top)
+export const EASY_RIR = 3;      // inside the range: easy means the rep target climbs by 1
+//   very easy -> last set RIR >= EASY2_RIR at the top of the range: double the load jump
+export const EASY2_RIR = 4;
+export const EXPAND_PCT = 0.1;  // if the next load is >10% up, climb the rep target instead of jumping
+export const MAX_CLIMB = 3;     // at most 3 extra reps before the jump is forced
 
 export const CYCLE_WEEKS = 6; // weeks 1-5 build, week 6 deload
 export const DELOAD_WEEK = 6;
@@ -27,6 +35,10 @@ export const PROGRAM = {
   version: PROGRAM_VERSION,
   name: 'Hypertrophy',
   changelog: [
+    {
+      v: 'v2',
+      note: 'RIR-driven progression, rep-range expansion instead of oversized jumps, swap slate per lift, warm-up ramps with plate maths.',
+    },
     {
       v: 'v1',
       note: 'First build. Upper/Lower x2 on the same four days, double progression, deload every 6th week, no deadlifts.',
@@ -95,10 +107,66 @@ export const PROGRAM = {
 
 export const SESSIONS = PROGRAM.sessions;
 
-/** Flat index of every exercise slot: id -> exercise (+ sessionId). */
+/** Per-slot flags kept out of the program table for readability. */
+export const FLAGS = {
+  la_squat: { warmup: true, bar: true },
+  la_ht: { bar: true },
+  lb_ht: { bar: true },
+  ua_idp: { warmup: true },
+  lb_hs: { warmup: true },
+  ub_csr: { warmup: true },
+};
+
+/**
+ * Swap slate: alternates inherit sets, rep range, rest, pair, muscle and perSide from the slot.
+ * Swap only replaces what the movement is, so a taken machine never breaks the session.
+ */
+export const ALTS = {
+  la_squat: [
+    { name: 'Hack squat', group: 'Hack squat', inc: 5 },
+    { name: 'Leg press', group: 'Leg press', inc: 5 },
+  ],
+  la_ht: [{ name: 'Cable pull-through', group: 'Pull-through', inc: 5 }],
+  la_slc: [{ name: 'Lying leg curl', group: 'Leg curl', inc: 2.5 }],
+  la_lp: [{ name: 'Hack squat', group: 'Hack squat', inc: 5 }],
+  la_cc: [{ name: 'Hanging knee raise', group: 'Hanging knee raise', inc: 0, bw: true }],
+  ua_idp: [{ name: 'Flat DB press', group: 'Flat press', inc: 2 }],
+  ua_csr: [{ name: 'Seated cable row', group: 'Seated row', inc: 5 }],
+  ua_lr: [{ name: 'Cable lateral raise', group: 'Cable lateral raise', inc: 2.5 }],
+  ua_pd: [{ name: 'Assisted pull-up', group: 'Pull-up', inc: 5, invert: true, note: 'Weight is the assist.' }],
+  ua_dm: [{ name: 'Triceps pushdown', group: 'Triceps', inc: 2.5 }],
+  ua_cc: [{ name: 'Incline DB curl', group: 'Incline curl', inc: 2 }],
+  ua_pdn: [{ name: 'Overhead triceps extension', group: 'Triceps', inc: 2.5 }],
+  lb_hs: [{ name: 'Leg press', group: 'Leg press', inc: 5 }],
+  lb_ht: [{ name: 'Cable pull-through', group: 'Pull-through', inc: 5 }],
+  lb_llc: [{ name: 'Seated leg curl', group: 'Leg curl', inc: 2.5 }],
+  lb_slp: [{ name: 'Walking lunge', group: 'Lunge', inc: 2 }],
+  lb_rh: [{ name: 'Cable pull-through', group: 'Pull-through', inc: 5 }],
+  lb_hkr: [{ name: 'Cable crunch', group: 'Cable crunch', inc: 2.5 }],
+  ub_csr: [{ name: 'Seated cable row', group: 'Seated row', inc: 5 }],
+  ub_smp: [{ name: 'Seated DB shoulder press', group: 'Shoulder press', inc: 2 }],
+  ub_apu: [{ name: 'Lat pulldown', group: 'Pulldown', inc: 5 }],
+  ub_idp: [{ name: 'Flat DB press', group: 'Flat press', inc: 2 }],
+  ub_lr: [{ name: 'Cable lateral raise', group: 'Cable lateral raise', inc: 2.5 }],
+  ub_hc: [{ name: 'Cable curl', group: 'Biceps', inc: 2.5 }],
+  ub_ohe: [{ name: 'Triceps pushdown', group: 'Triceps', inc: 2.5 }],
+};
+
+/** Flat index of every exercise slot and every alternate: id -> exercise. */
 export const EX = {};
 for (const s of SESSIONS) {
-  for (const e of s.exercises) EX[e.id] = { ...e, sessionId: s.id };
+  for (const e of s.exercises) {
+    EX[e.id] = { ...e, ...(FLAGS[e.id] || {}), sessionId: s.id };
+    (ALTS[e.id] || []).forEach((a, i) => {
+      const id = `${e.id}~${i + 1}`;
+      EX[id] = { ...e, ...(FLAGS[e.id] || {}), ...a, id, altOf: e.id, altIndex: i + 1, warmup: false, sessionId: s.id };
+    });
+  }
+}
+
+/** All alternate definitions for a slot (ids included). */
+export function altsFor(slotId) {
+  return (ALTS[slotId] || []).map((_, i) => EX[`${slotId}~${i + 1}`]).filter(Boolean);
 }
 
 /* ------------------------------------------------------------------ helpers */
@@ -170,6 +238,9 @@ export function advance(ex, load, entry, week) {
   const hi = ex.hi + climb;
   const reps = entry.reps || [];
   const w = ex.bw ? null : entry.w != null ? entry.w : cur.w != null ? cur.w : null;
+  const rir = entry.rir != null && entry.rir !== '' ? +entry.rir : null;
+  const easy = rir != null && rir >= EASY_RIR;
+  const easy2 = rir != null && rir >= EASY2_RIR;
 
   let misses = cur.misses || 0;
   let nextW = w;
@@ -183,25 +254,86 @@ export function advance(ex, load, entry, week) {
     misses = 0;
     if (ex.inc > 0) {
       if (nextW != null) {
-        nextW = roundTo(ex.invert ? Math.max(0, nextW - ex.inc) : nextW + ex.inc, ex.inc);
-        outcome = 'up';
+        const rel = ex.invert || !nextW ? 0 : ex.inc / nextW;
+        if (!ex.invert && rel > EXPAND_PCT && nextClimb < MAX_CLIMB) {
+          // the next load is too big a jump for this lift: climb the rep target instead
+          nextClimb += 1;
+          outcome = 'expand';
+        } else if (easy2 && !ex.invert && nextClimb === 0 && rel * 2 <= EXPAND_PCT) {
+          // top of the range with 4+ in reserve: take two steps
+          nextW = roundTo(nextW + ex.inc * 2, ex.inc);
+          nextClimb = 0;
+          outcome = 'up2';
+        } else {
+          nextW = roundTo(ex.invert ? Math.max(0, nextW - ex.inc) : nextW + ex.inc, ex.inc);
+          nextClimb = 0;
+          outcome = 'up';
+        }
       }
     } else {
-      nextClimb = climb + 1;
+      nextClimb += 1;
       outcome = 'up';
     }
   } else if (short) {
-    misses += 1;
+    // A set below the bottom. Zero in reserve counts double: it was a failed attempt, not a bad day.
+    misses += rir != null && rir <= 0 ? 2 : 1;
     if (misses >= 2 && ex.inc > 0 && nextW != null) {
       nextW = ex.invert ? roundTo(nextW + ex.inc * 2, ex.inc) : roundTo(nextW * 0.9, ex.inc);
       misses = 0;
+      nextClimb = 0;
       outcome = 'reset';
     }
   } else {
     misses = 0;
+    // Inside the range but with 3+ in reserve: raise the rep target one instead of waiting.
+    if (easy && nextClimb < MAX_CLIMB && (ex.inc > 0 || ex.bw)) {
+      nextClimb += 1;
+      outcome = 'expand';
+    }
   }
 
   return { load: { w: nextW, misses, climb: nextClimb, last }, outcome };
+}
+
+/* -------------------------------------------------------------- warm-ups */
+
+/**
+ * Ramp sets for the first lift of the session, from the working weight.
+ * 50% x 6, 70% x 3, 85% x 1, rounded to the smallest increment, duplicates dropped.
+ */
+export function warmups(ex, weight) {
+  if (!ex || !ex.warmup || !weight || weight <= 0) return [];
+  const step = ex.inc || 2.5;
+  const out = [];
+  for (const [pct, reps] of [
+    [0.5, 6],
+    [0.7, 3],
+    [0.85, 1],
+  ]) {
+    let kg = roundTo(weight * pct, step);
+    if (ex.bar && kg < 20) kg = 20;
+    if (kg <= 0 || kg >= weight) continue;
+    if (out.some((s) => s.kg === kg)) continue;
+    out.push({ pct, kg, reps });
+  }
+  return out;
+}
+
+/** Plates per side for a barbell load on a 20 kg bar. Greedy from largest plate. */
+export function platesFor(weight, bar = 20) {
+  const perSide = (weight - bar) / 2;
+  if (perSide < 0) return { ok: false, perSide: 0, plates: [] };
+  if (perSide === 0) return { ok: true, perSide: 0, plates: [] };
+  const kinds = [25, 20, 15, 10, 5, 2.5, 1.25];
+  let left = perSide;
+  const plates = [];
+  for (const p of kinds) {
+    while (left >= p - 1e-9) {
+      plates.push(p);
+      left = roundTo(left - p, 0.01);
+    }
+  }
+  return { ok: Math.abs(left) < 0.01, perSide, plates };
 }
 
 /* ------------------------------------------------------------- session flow */
@@ -214,13 +346,23 @@ export function advance(ex, load, entry, week) {
 export function completeSession(state, results, nowISO) {
   const session = SESSIONS[state.sessionIndex % SESSIONS.length];
   const week = state.week;
-  const byId = {};
-  for (const r of results || []) byId[r.id] = r;
+  state.history = state.history || [];
+
+  // Best e1RM per group before this session, for PR badges.
+  const priorBest = {};
+  for (const h of state.history) {
+    for (const en of h.entries || []) {
+      const gex = EX[en.id];
+      if (!gex) continue;
+      const b = bestSet(en.sets);
+      if (b && b.loaded && b.value > (priorBest[gex.group] || 0)) priorBest[gex.group] = b.value;
+    }
+  }
 
   const outcomes = [];
-  for (const ex of session.exercises) {
-    const r = byId[ex.id];
-    if (!r || !r.sets || !r.sets.length) continue;
+  for (const r of results || []) {
+    const ex = EX[r.id];
+    if (!ex || !r.sets || !r.sets.length) continue;
     const prev = state.loads[ex.id] || null;
     const reps = r.sets.map((s) => +s.reps || 0);
     const w = ex.bw ? null : +r.sets[0].w || (prev && prev.w != null ? prev.w : null);
@@ -231,30 +373,35 @@ export function completeSession(state, results, nowISO) {
       load = prev || (ex.bw ? { w: null, misses: 0, climb: 0 } : { w, misses: 0, climb: 0 });
       outcome = 'partial';
     } else {
-      ({ load, outcome } = advance(ex, prev, { w, reps }, week));
+      ({ load, outcome } = advance(ex, prev, { w, reps, rir: r.rir }, week));
     }
     state.loads[ex.id] = load;
+
+    const best = bestSet(r.sets);
+    const pr = !!(best && best.loaded && priorBest[ex.group] && best.value > priorBest[ex.group]);
+    const climb = (load && load.climb) || 0;
     outcomes.push({
       id: ex.id,
       name: ex.name,
       outcome,
       from: prev && prev.w != null ? prev.w : null,
       to: load.w != null ? load.w : null,
-      top: nextTop(load, ex),
-      rir: r.rir != null ? +r.rir : null,
+      lo: ex.lo + climb,
+      hi: ex.hi + climb,
+      pr,
+      rir: r.rir != null && r.rir !== '' ? +r.rir : null,
       sets: r.sets.length,
     });
   }
 
-  state.history = state.history || [];
   state.history.push({
     date: nowISO,
     cycle: state.cycle,
     week,
     session: session.id,
     sessionName: session.name,
-    entries: (results || []).map((r) => ({ id: r.id, sets: r.sets, rir: r.rir != null ? +r.rir : null })),
-    outcomes: outcomes.map((o) => ({ id: o.id, outcome: o.outcome, from: o.from, to: o.to })),
+    entries: (results || []).map((r) => ({ id: r.id, sets: r.sets, rir: r.rir != null && r.rir !== '' ? +r.rir : null })),
+    outcomes: outcomes.map((o) => ({ id: o.id, outcome: o.outcome, from: o.from, to: o.to, pr: o.pr })),
   });
 
   state.sessionIndex += 1;
@@ -349,13 +496,23 @@ export function weeklySets() {
 
 /** Short human label for an outcome line. */
 export function outcomeLine(o) {
+  const range = o.lo && o.hi ? `, target now ${o.lo}-${o.hi}` : '';
   if (o.outcome === 'up') {
     if (o.to == null) return 'rep target up';
     if (o.from != null && o.to < o.from) return `assist ${fmt(o.from)} → ${fmt(o.to)} kg`;
     if (o.from != null) return `${fmt(o.from)} → ${fmt(o.to)} kg next time`;
     return `starts at ${fmt(o.to)} kg`;
   }
-  if (o.outcome === 'reset') return `${fmt(o.from)} → ${fmt(o.to)} kg (two misses, 10% reset)`;
+  if (o.outcome === 'up2') {
+    return `${fmt(o.from)} → ${fmt(o.to)} kg next time (top set was easy)`;
+  }
+  if (o.outcome === 'expand') {
+    if (o.to == null) return `rep target up${range}`;
+    return `${fmt(o.to)} kg held${range}`;
+  }
+  if (o.outcome === 'reset') {
+    return o.from === o.to ? `${fmt(o.to)} kg held` : `${fmt(o.from)} → ${fmt(o.to)} kg (missed, 10% reset)`;
+  }
   if (o.outcome === 'deload') return `${fmt(o.to)} kg, held for the deload`;
   if (o.outcome === 'partial') return `${fmt(o.to)} kg held, session incomplete`;
   return `${fmt(o.to)} kg held`;

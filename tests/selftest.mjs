@@ -169,6 +169,69 @@ const total = ws.reduce((a, b) => a + b.sets, 0);
 ok('weekly sets total is 84', total === 84);
 ok('muscle order', ws[0].muscle === 'Quads');
 
+/* ------------------------------------------------------ v2: RIR + expand */
+// top of the range with 4+ in reserve -> double step
+r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [8, 8, 8, 8], rir: 4 }, 1);
+eq('easy2 doubles the step', r.load.w, 85);
+eq('easy2 outcome', r.outcome, 'up2');
+// top of the range with 2 in reserve -> normal step
+r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [8, 8, 8, 8], rir: 2 }, 1);
+eq('rir 2 normal step', r.load.w, 82.5);
+// inside the range but easy (3+ in reserve) -> rep target climbs
+r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [7, 7, 7, 7], rir: 3 }, 1);
+eq('easy inside range expands', r.outcome, 'expand');
+eq('easy inside range keeps load', r.load.w, 80);
+eq('easy inside range climbs', r.load.climb, 1);
+// a 10%+ jump climbs the rep target instead of jumping the load (leg curl 2.5 on 20 kg)
+const lr = E.EX.la_slc;
+r = E.advance(lr, { w: 20, misses: 0, climb: 0 }, { w: 20, reps: [12, 12, 12], rir: 2 }, 1);
+eq('oversized jump expands', r.outcome, 'expand');
+eq('oversized jump holds load', r.load.w, 20);
+eq('oversized jump climbs target', r.load.climb, 1);
+// climbs three times, then the load moves and the climb resets
+let lrl = { w: 20, misses: 0, climb: 0 };
+for (let i = 0; i < 4; i++) {
+  const hi = lr.hi + lrl.climb;
+  lrl = E.advance(lr, lrl, { w: 20, reps: [hi, hi, hi], rir: 2 }, 1).load;
+}
+eq('climb capped at three reps', lrl.climb, 0);
+eq('forced jump after cap', lrl.w, 22.5);
+// a set below the bottom with 0 in reserve is a failed attempt: immediate reset
+r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [6, 6, 5, 5], rir: 0 }, 1);
+eq('rir 0 short resets at once', r.outcome, 'reset');
+eq('rir 0 short drops load', r.load.w, 72.5);
+// below the bottom with reps left in reserve does not reset straight away
+r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [6, 6, 5, 5], rir: 2 }, 1);
+eq('short with reserve only counts one miss', r.load.misses, 1);
+eq('short with reserve holds load', r.load.w, 80);
+
+/* ------------------------------------------------------------ v2: warm-ups */
+const wu = E.warmups(E.EX.la_squat, 100);
+eq('three warm-up sets', wu.length, 3);
+eq('warm-up first 50 percent', [wu[0].kg, wu[0].reps], [50, 6]);
+eq('warm-up last 85 percent', [wu[2].kg, wu[2].reps], [85, 1]);
+ok('warm-ups only on flagged lifts', E.warmups(E.EX.la_sl, 50).length === 0);
+eq('plate maths 100 kg', E.platesFor(100).plates, [25, 15]);
+eq('plate maths 20 kg bar', E.platesFor(20).plates, []);
+ok('plate maths 61 kg not exact', E.platesFor(61).ok === false);
+eq('plate maths 62.5', E.platesFor(62.5).plates, [20, 1.25]);
+
+/* ------------------------------------------------------- v2: swap slate */
+ok('alt is registered', !!E.EX['la_squat~1']);
+eq('alt keeps the slot sets', E.EX['la_squat~1'].sets, E.EX.la_squat.sets);
+eq('alt has its own id', E.EX['la_squat~1'].id, 'la_squat~1');
+eq('alt link back', E.EX['la_squat~1'].altOf, 'la_squat');
+eq('two alts for squat', E.altsFor('la_squat').length, 2);
+ok('alt progression is independent', E.prescribe(null, E.EX['la_squat~1'], 1).calibrate === true);
+
+/* --------------------------------------------------- v2: PR + outcome text */
+st = fresh();
+E.completeSession(st, [{ id: 'la_squat', sets: [{ w: 80, reps: 8 }, { w: 80, reps: 8 }], rir: 2 }], '2027-01-03T21:00:00.000Z');
+out = E.completeSession(st, [{ id: 'la_squat', sets: [{ w: 85, reps: 6 }, { w: 85, reps: 6 }], rir: 2 }], '2027-01-10T21:00:00.000Z');
+eq('first entry is not a PR', st.history[0].outcomes[0].pr, false);
+ok('better e1RM is a PR', out[0].pr === true);
+ok('outcome line mentions kg', /kg/.test(E.outcomeLine(out[0])));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) {
   console.log(fails.join('\n'));

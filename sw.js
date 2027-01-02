@@ -1,16 +1,16 @@
-const CACHE = 'hyp-v2';
+const CACHE = 'hyp-v3';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=2',
+  './styles.css?v=3',
   './styles.css',
-  './app.js?v=2',
+  './app.js?v=3',
   './app.js',
-  './engine.js?v=2',
+  './engine.js?v=3',
   './engine.js',
-  './nutrition.js?v=2',
+  './nutrition.js?v=3',
   './nutrition.js',
-  './foods.js?v=2',
+  './foods.js?v=3',
   './foods.js',
   './manifest.webmanifest',
   './icon-192.png',

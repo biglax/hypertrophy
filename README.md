@@ -14,12 +14,18 @@ Four sessions a week, Upper / Lower twice each, on the same days Frank already t
 ## Training
 
 - Every exercise is a named slot with a weight and a rep range. Nothing is left open as "pick a movement".
-- **Double progression**: hit the top of the range on every set, the load goes up by the smallest increment next session.
-  Inside the range, the load holds. Two sessions in a row below the bottom of the range and that exercise drops 10%.
+- **RIR-driven progression**: each exercise logs reps in reserve on its last set (default 2).
+  - Top of the range on every set -> load + the smallest increment.
+  - Top of the range with 4+ in reserve -> two increments.
+  - Inside the range with 3+ in reserve -> the rep target climbs by one at the same load.
+  - Next increment is more than 10% of the load -> the rep target climbs instead (up to 3 reps), then the jump is forced.
+  - Below the bottom of the range twice, or once with 0 in reserve -> that lift drops 10%.
+- **Swap slate**: every exercise has 1-2 pre-mapped alternates for a taken machine (one session only, its own load and history).
+- **Warm-up ramp**: the first lift of the session gets 50% x 6, 70% x 3, 85% x 1, plus plates per side on a 20 kg bar.
 - **Deload** every 6th week: half the sets, same weights, RIR 3, no progression.
-- RIR 2 on working sets. No deadlifts: posterior chain runs on hip thrust, seated and lying leg curls,
-  reverse hyper and single-leg leg press.
+- No deadlifts: posterior chain runs on hip thrust, seated and lying leg curls, reverse hyper and single-leg leg press.
 - Steps floor 7,500 a day plus a 30-minute walk on Tue, Fri and Sat.
+- Progress tab: sets logged this week per muscle vs plan, e1RM trends, PR badges on session finish.
 
 ## Fuel (nutrition)
 

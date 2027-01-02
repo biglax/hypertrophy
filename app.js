@@ -1,5 +1,5 @@
-import * as E from './engine.js?v=2';
-import * as N from './nutrition.js?v=2';
+import * as E from './engine.js?v=3';
+import * as N from './nutrition.js?v=3';
 
 const KEY = 'hyp_v1';
 
@@ -216,24 +216,37 @@ function seenCount() {
 
 /* ------------------------------------------------------------------ session */
 
+function draftEntry(ex) {
+  const load = state.loads[ex.id] || null;
+  const p = E.prescribe(load, ex, state.week);
+  const lastReps = load && load.last && load.last.reps ? load.last.reps : null;
+  const sets = [];
+  for (let i = 0; i < p.sets; i++) {
+    sets.push({
+      w: p.bw ? null : p.w,
+      reps: lastReps && lastReps[i] != null ? lastReps[i] : null,
+      done: false,
+    });
+  }
+  return { sets, rir: 2 };
+}
+
 function buildDraft() {
   const session = E.SESSIONS[state.sessionIndex];
   const entries = {};
-  for (const ex of session.exercises) {
-    const load = state.loads[ex.id] || null;
-    const p = E.prescribe(load, ex, state.week);
-    const lastReps = load && load.last && load.last.reps ? load.last.reps : null;
-    const sets = [];
-    for (let i = 0; i < p.sets; i++) {
-      sets.push({
-        w: p.bw ? null : p.w,
-        reps: lastReps && lastReps[i] != null ? lastReps[i] : null,
-        done: false,
-      });
-    }
-    entries[ex.id] = { sets };
-  }
-  return { key: draftKey(), started: Date.now(), entries, rir: null };
+  for (const slot of session.exercises) entries[slot.id] = draftEntry(slot);
+  return { key: draftKey(), started: Date.now(), entries, swaps: {} };
+}
+
+/** The exercise actually trained for this slot (an alternate if it was swapped this session). */
+function slotEx(slot) {
+  const altId = state.draft && state.draft.swaps ? state.draft.swaps[slot.id] : null;
+  return altId && E.EX[altId] ? E.EX[altId] : E.EX[slot.id] || slot;
+}
+
+function ensureEntry(ex) {
+  if (!state.draft.entries[ex.id]) state.draft.entries[ex.id] = draftEntry(ex);
+  return state.draft.entries[ex.id];
 }
 
 function startSession() {
@@ -248,8 +261,8 @@ function sessionCounts() {
   const s = E.SESSIONS[state.sessionIndex];
   let total = 0;
   let done = 0;
-  for (const ex of s.exercises) {
-    const d = state.draft.entries[ex.id];
+  for (const slot of s.exercises) {
+    const d = ensureEntry(slotEx(slot));
     total += d.sets.length;
     done += d.sets.filter((x) => x.done).length;
   }
@@ -272,11 +285,33 @@ function setRowHtml(ex, i, s) {
   </div>`;
 }
 
-function exBlockHtml(ex) {
-  const d = state.draft.entries[ex.id];
+function warmupHtml(ex, w) {
+  const list = E.warmups(ex, w)
+    .map((s) => `${E.fmt(s.kg)} × ${s.reps}`)
+    .join(' · ');
+  let plates = '';
+  if (ex.bar) {
+    const pl = E.platesFor(w);
+    plates = pl.ok
+      ? pl.plates.length
+        ? `20 kg bar + ${E.fmt(pl.perSide)} per side (${pl.plates.join(' + ')})`
+        : 'empty 20 kg bar'
+      : `${E.fmt(w)} kg does not load evenly on 25/20/15/10/5/2.5/1.25 plates`;
+  }
+  if (!list && !plates) return '';
+  return `<div class="warm">
+    ${plates ? `<div class="warm-h">${esc(plates)}</div>` : ''}
+    <div class="warm-sets">Warm-up · ${list}</div>
+  </div>`;
+}
+
+function exBlockHtml(slot) {
+  const ex = slotEx(slot);
+  const d = ensureEntry(ex);
   const p = E.prescribe(state.loads[ex.id] || null, ex, state.week);
   const load = state.loads[ex.id] || null;
   const ss = ex.pair ? `<span class="ss">SS${ex.pair}</span>` : '';
+  const swapped = ex.id !== slot.id;
   const lastLine =
     p.calibrate && !ex.bw
       ? `<div class="ex-note">Calibrate: a load where ${p.lo} reps leaves 2 in reserve.${
@@ -285,14 +320,24 @@ function exBlockHtml(ex) {
       : load && load.last && load.last.reps && load.last.reps.length
         ? `<div class="ex-note">Last: ${ex.bw ? '' : `${E.fmt(load.last.w)} kg × `}${load.last.reps.join(', ')}</div>`
         : '';
-  return `<div class="exblock" data-ex="${ex.id}">
+  const rir = d.rir == null ? 2 : d.rir;
+  return `<div class="exblock" data-ex="${ex.id}" data-slot="${slot.id}">
     <div class="exblock-head">
-      <div class="exblock-l"><span class="exblock-name">${esc(ex.name)}</span>${ss}</div>
+      <div class="exblock-l"><span class="exblock-name">${esc(ex.name)}</span>${ss}${swapped ? '<span class="ss alt">swapped</span>' : ''}</div>
       <div class="exblock-presc">${p.sets} × ${p.lo}-${p.hi}${ex.perSide ? ' each' : ''}${ex.bw ? '' : ` · ${p.calibrate ? 'calibrate' : `${E.fmt(p.w)} kg`}`}</div>
     </div>
+    ${p.w ? warmupHtml(ex, p.w) : ''}
     ${ex.note ? `<div class="ex-note dim">${esc(ex.note)}</div>` : ''}
     ${lastLine}
     <div class="setrows">${d.sets.map((s, i) => setRowHtml(ex, i, s)).join('')}</div>
+    <div class="exblock-foot">
+      <button class="mini" data-act="swap-open" data-ex="${slot.id}">${swapped ? 'Change back' : 'Swap'}</button>
+      <span class="rirwrap"><span class="rir-label">RIR last set</span>
+        ${[0, 1, 2, 3, 4]
+          .map((n) => `<button class="rirbtn ${rir === n ? 'on' : ''}" data-act="set-rir" data-ex="${ex.id}" data-rir="${n}">${n === 4 ? '4+' : n}</button>`)
+          .join('')}
+      </span>
+    </div>
   </div>`;
 }
 
@@ -319,20 +364,9 @@ function sessionHtml() {
       </div>
     </div>
     <div class="progress"><i style="width:${pct}%"></i></div>
-    ${s.exercises.map(exBlockHtml).join('')}
-    <div class="panel rir-panel">
-      <div class="row">
-        <span class="k">Reps in reserve on your hardest last set<small>Optional, 0-4. Feeds the 4-week review.</small></span>
-        <select data-act="rir">
-          <option value="" ${rir == null ? 'selected' : ''}>—</option>
-          ${[0, 1, 2, 3, 4]
-            .map((n) => `<option value="${n}" ${rir === n ? 'selected' : ''}>${n}</option>`)
-            .join('')}
-        </select>
-      </div>
-    </div>
+    ${s.exercises.map((slot) => exBlockHtml(slot)).join('')}
     <button class="btn accent" data-act="finish-session" style="margin-top:14px">Finish ${s.name}</button>
-    <p class="foot">Rest timer starts when you tick a set. Tick a set again to undo.</p>
+    <p class="foot">RIR = reps left in reserve on your last set. Kept at 2 unless you change it.</p>
   </div>`;
 }
 
@@ -370,14 +404,15 @@ function finishPrompt() {
 function confirmFinish() {
   const session = E.SESSIONS[state.sessionIndex];
   const results = [];
-  for (const ex of session.exercises) {
-    const d = state.draft.entries[ex.id];
+  for (const slot of session.exercises) {
+    const ex = slotEx(slot);
+    const d = ensureEntry(ex);
     const doneSets = d.sets.filter((x) => x.done && x.reps > 0);
     if (!doneSets.length) continue;
     results.push({
       id: ex.id,
       sets: doneSets.map((x) => ({ w: ex.bw ? null : x.w, reps: x.reps })),
-      rir: state.draft.rir,
+      rir: d.rir,
       complete: doneSets.length === d.sets.length,
     });
   }
@@ -397,7 +432,7 @@ function doneHtml() {
   const rows = (lastOutcomes || [])
     .map(
       (o) => `<div class="orow">
-        <div class="oname">${esc(o.name)}</div>
+        <div class="oname">${esc(o.name)}${o.pr ? ' <span class="prbadge">PR</span>' : ''}</div>
         <div class="oval ${o.outcome}">${E.outcomeLine(o)}</div>
       </div>`
     )
@@ -506,6 +541,52 @@ function spark(series) {
   }</svg>`;
 }
 
+function openSwapSheet(slotId) {
+  const slot = E.EX[slotId];
+  if (!slot || !state.draft) return;
+  const cur = (state.draft.swaps && state.draft.swaps[slotId]) || '';
+  const rowH = (id, name, note) => `<button class="srow" data-act="swap-pick" data-slot="${slotId}" data-alt="${id}">
+      <span class="sname">${esc(name)}${id === cur ? ' ✓' : ''}</span><span class="smac">${esc(note)}</span></button>`;
+  openSheet(`<h3>Swap ${esc(slot.name)}</h3>
+    <p>This session only. Each movement keeps its own load and history, so swapping back loses nothing.</p>
+    <div class="sheet-list">
+      ${rowH('', slot.name, 'original')}
+      ${E.altsFor(slotId)
+        .map((a) => rowH(a.id, a.name, a.invert ? 'assist' : `${a.inc} kg steps`))
+        .join('')}
+    </div>
+    <div class="btn-row"><button class="btn ghost" data-act="close-sheet">Close</button></div>`);
+}
+
+function weekVolumeHtml() {
+  const done = {};
+  for (const h of state.history || []) {
+    if (h.cycle !== state.cycle || h.week !== state.week) continue;
+    for (const en of h.entries || []) {
+      const ex = E.EX[en.id];
+      if (!ex) continue;
+      done[ex.muscle] = (done[ex.muscle] || 0) + (en.sets ? en.sets.length : 0);
+    }
+  }
+  const rows = E.weeklySets()
+    .map((p) => {
+      const d = done[p.muscle] || 0;
+      const pct = Math.min(100, Math.round((d / p.sets) * 100));
+      return `<div class="vrow">
+        <span class="vname">${p.muscle}</span>
+        <span class="vbar"><i style="width:${pct}%"></i></span>
+        <span class="vnum">${d}/${p.sets}</span>
+      </div>`;
+    })
+    .join('');
+  const totalDone = Object.values(done).reduce((a, b) => a + b, 0);
+  const totalPlan = E.weeklySets().reduce((a, b) => a + b.sets, 0);
+  return `<div class="card">
+    <div class="section-label">This week <b>${totalDone}/${totalPlan} sets logged</b></div>
+    <div class="vlist">${rows}</div>
+  </div>`;
+}
+
 function progressHtml() {
   const hist = state.history || [];
   const last28 = hist.filter((h) => Date.now() - new Date(h.date) < 28 * 86400000).length;
@@ -550,6 +631,7 @@ function progressHtml() {
     </div>
 
     ${bwCardHtml()}
+    ${weekVolumeHtml()}
 
     <div class="card">
       <div class="section-label">Waist <b>${wLast ? `${E.fmt(wLast.cm)} cm` : 'no entries'}</b></div>
@@ -1002,7 +1084,7 @@ function programHtml() {
     </div>
     <input type="file" id="importFile" accept="application/json" style="display:none" />
 
-    <p class="foot">HYPERTROPHY · APP v2 · PROGRAM ${E.PROGRAM_VERSION}</p>
+    <p class="foot">HYPERTROPHY · APP v3 · PROGRAM ${E.PROGRAM_VERSION}</p>
   </div>
   ${navHtml()}`;
 }
@@ -1317,6 +1399,34 @@ document.addEventListener('click', (e) => {
   }
   if (act === 'checkin-run') return checkinPrompt();
   if (act === 'confirm-checkin') return confirmCheckin();
+  if (act === 'swap-open') {
+    openSwapSheet(t.dataset.ex);
+    return;
+  }
+  if (act === 'swap-pick') {
+    if (!state.draft) return;
+    const slotId = t.dataset.slot;
+    const altId = t.dataset.alt || '';
+    state.draft.swaps = state.draft.swaps || {};
+    if (altId) {
+      state.draft.swaps[slotId] = altId;
+      ensureEntry(E.EX[altId]);
+    } else {
+      delete state.draft.swaps[slotId];
+    }
+    save();
+    closeSheet();
+    render(true);
+    return;
+  }
+  if (act === 'set-rir') {
+    if (!state.draft) return;
+    const exId = t.dataset.ex;
+    ensureEntry(E.EX[exId]).rir = +t.dataset.rir;
+    save();
+    render(true);
+    return;
+  }
   if (act === 'export') return exportData();
   if (act === 'import') return importData();
   if (act === 'reset') {
@@ -1388,11 +1498,6 @@ document.addEventListener('change', (e) => {
   const t = e.target.closest('[data-act]');
   if (!t) return;
   const act = t.dataset.act;
-  if (act === 'rir' && state.draft) {
-    state.draft.rir = t.value === '' ? null : +t.value;
-    save();
-    return;
-  }
   if (act === 'cfg-goal') {
     const v = parseFloat(t.value);
     if (v > 0) {
