@@ -1,14 +1,15 @@
 // Fuel engine: food search, day totals, weight trend, expenditure estimate, targets.
 // Pure functions, no DOM. Tests in tests/fuel.test.mjs.
-import { COMMON, FOODS } from './foods.js?v=3';
+import { COMMON, FOODS } from './foods.js?v=4';
 
 export const ENERGY_PER_KG = 7700; // blended fat/lean energy density of body weight change (kcal/kg)
 export const DEFAULT_GOAL_RATE = 0.5; // kg per week, loss
-export const CAL_FLOOR = 2000; // never prescribe below this
+export const CAL_FLOOR = 1700; // absolute floor when age and height are not set
+export const PARTIAL_DAY_KCAL = 800; // a day under this is treated as half-logged
 export const DEFAULT_PROTEIN = 160; // g per day
 export const WINDOW_DAYS = 21;
 export const MIN_LOGGED_7 = 4;
-export const MIN_WINDOW_LOGGED = 7;
+export const MIN_WINDOW_LOGGED = 10;
 export const MIN_WEIGHIN_SPAN = 10;
 export const TREND_HALF_LIFE = 7;
 
@@ -191,7 +192,10 @@ export function weightSlope(bw, fromKey, toKey) {
   const last = all[all.length - 1];
   if (daysBetween(last.key, toKey) > STALE_WEIGHIN_DAYS) return null;
   const startKey = all[0].key > fromKey ? all[0].key : fromKey;
-  const span = daysBetween(startKey, toKey);
+  // Regress to the last weigh-in, not to today: a flat tail after a missing weigh-in
+  // would bias the slope toward zero and understate expenditure.
+  const endKey = last.key;
+  const span = daysBetween(startKey, endKey);
   if (span < MIN_WEIGHIN_SPAN) return null;
   const xs = [];
   const ys = [];
@@ -224,22 +228,27 @@ export function expenditureCalc(state, todayKey, prevExp = null) {
   const bw = state.bw || [];
   const fromKey = addDays(todayKey, -(WINDOW_DAYS - 1));
 
-  const logged = loggedDays(entries, fromKey, todayKey);
-  let last7 = 0;
-  for (let i = 0; i < 7; i++) if (logged.has(addDays(todayKey, -i))) last7++;
-
-  let kcalSum = 0;
+  // A day with entries but under PARTIAL_DAY_KCAL is half-logged: it is excluded from the
+  // average and from the counts. Including it drags avgIntake down and crushes the target.
   const perDay = new Map();
   for (const e of entries || []) {
     if (e.date < fromKey || e.date > todayKey) continue;
     perDay.set(e.date, (perDay.get(e.date) || 0) + (e.kcal || 0));
   }
+  const logged = new Set();
+  let kcalSum = 0;
   let partialDays = 0;
-  for (const v of perDay.values()) {
+  for (const [k, v] of perDay) {
+    if (v < PARTIAL_DAY_KCAL) {
+      partialDays += 1;
+      continue;
+    }
+    logged.add(k);
     kcalSum += v;
-    if (v < 800) partialDays += 1;
   }
-  const avgIntake = perDay.size ? Math.round(kcalSum / perDay.size) : 0;
+  let last7 = 0;
+  for (let i = 0; i < 7; i++) if (logged.has(addDays(todayKey, -i))) last7++;
+  const avgIntake = logged.size ? Math.round(kcalSum / logged.size) : 0;
 
   const winDays = weighinDays(bw).filter((d) => d.key >= addDays(fromKey, -14) && d.key <= todayKey);
   const weighSpan = winDays.length >= 2 ? daysBetween(winDays[0].key, winDays[winDays.length - 1].key) : 0;
@@ -285,19 +294,31 @@ export function targetKcal(exp, goalRate = DEFAULT_GOAL_RATE, floor = CAL_FLOOR)
   return Math.max(floor, Math.round((exp - deficit) / 50) * 50);
 }
 
-/** Protein fixed, fat at 0.6 g/kg, carbs take whatever is left. */
-export function macrosFor(kcal, proteinG, bwKg) {
+/** Protein fixed, fat 30% of calories, carbs take whatever is left. */
+export function macrosFor(kcal, proteinG) {
   const p = Math.round(proteinG);
-  const f = Math.round((bwKg || 84) * 0.6);
+  const f = Math.round((kcal * 0.3) / 9);
   const c = Math.max(0, Math.round((kcal - p * 4 - f * 9) / 4));
   return { kcal: Math.round(kcal), p, f, c };
 }
 
+/** Mifflin-St Jeor resting rate, kcal/day. */
+export function bmr(kg, cm, age, sex = 'male') {
+  const base = 10 * kg + 6.25 * cm - 5 * age;
+  return Math.round(base + (sex === 'female' ? -161 : 5));
+}
+
+/** Never prescribe below 1.1x BMR (rounded to 50), or the flat CAL_FLOOR when inputs are missing. */
+export function bmrFloor(kg, cm, age, sex = 'male') {
+  if (!(kg > 0) || !(cm > 0) || !(age > 0)) return CAL_FLOOR;
+  return Math.max(CAL_FLOOR, Math.round((bmr(kg, cm, age, sex) * 1.1) / 50) * 50);
+}
+
 /** Starting point before any data: maintenance guess 30 kcal/kg minus the goal deficit. */
-export function startingTarget(bwKg, goalRate = DEFAULT_GOAL_RATE, proteinG = DEFAULT_PROTEIN) {
+export function startingTarget(bwKg, goalRate = DEFAULT_GOAL_RATE, proteinG = DEFAULT_PROTEIN, floor = CAL_FLOOR) {
   const kg = bwKg || 84;
   const exp = Math.round((kg * 30) / 10) * 10;
-  return macrosFor(targetKcal(exp, goalRate, CAL_FLOOR), proteinG, kg);
+  return macrosFor(targetKcal(exp, goalRate, floor), proteinG);
 }
 
 /** Days in the last `days` where protein cleared the target, and days logged. */

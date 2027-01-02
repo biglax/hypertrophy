@@ -24,7 +24,7 @@ eq('days', E.SESSIONS.map((s) => s.day), ['Sun', 'Mon', 'Wed', 'Thu']);
 const ids = [];
 for (const s of E.SESSIONS) for (const x of s.exercises) ids.push(x.id);
 eq('unique ids', new Set(ids).size, ids.length);
-ok('25 exercise slots', ids.length === 25);
+ok('26 exercise slots', ids.length === 26);
 ok('no deadlift in names', E.SESSIONS.every((s) => s.exercises.every((x) => !/deadlift/i.test(x.name))));
 ok('every exercise has a muscle', Object.values(E.EX).every((x) => E.MUSCLE_ORDER.includes(x.muscle)));
 ok('every exercise has a pair key', Object.values(E.EX).every((x) => Number.isInteger(x.pair)));
@@ -32,7 +32,8 @@ ok('every exercise has a pair key', Object.values(E.EX).every((x) => Number.isIn
 /* ------------------------------------------------------------------ deload */
 eq('normal sets 4', E.setsIn(E.EX.la_squat, 1), 4);
 eq('deload sets 4 -> 2', E.setsIn(E.EX.la_squat, 6), 2);
-eq('deload sets 3 -> 2', E.setsIn(E.EX.la_csr || E.EX.la_lp, 6), 2);
+eq('deload sets round down (3 -> 1)', E.setsIn(E.EX.la_lp, 6), 1);
+eq('deload sets 4 -> 2', E.setsIn(E.EX.la_squat, 6), 2);
 ok('isDeload true on week 6', E.isDeload(6));
 ok('isDeload false on week 5', !E.isDeload(5));
 
@@ -89,6 +90,11 @@ eq('assist hit top lowers assist', r.load.w, 25);
 eq('assist outcome up', r.outcome, 'up');
 r = E.advance(apu, { w: 5, misses: 0, climb: 0 }, { w: 5, reps: [12, 12, 12] }, 1);
 eq('assist floors at zero', r.load.w, 0);
+// once at bodyweight the assist cannot go lower, so the rep target climbs instead
+r = E.advance(apu, { w: 0, misses: 0, climb: 0 }, { w: 0, reps: [12, 12, 12] }, 1);
+eq('assist at zero climbs reps', r.load.climb, 1);
+eq('assist at zero outcome up', r.outcome, 'up');
+eq('assist at zero stays zero', r.load.w, 0);
 r = E.advance(apu, { w: 20, misses: 1, climb: 0 }, { w: 20, reps: [6, 6, 6] }, 1);
 eq('assist two misses adds assistance', r.load.w, 30);
 eq('assist miss resets', r.outcome, 'reset');
@@ -166,22 +172,22 @@ eq('no rate on one point', E.ratePerWeek(ser.slice(0, 1)), null);
 
 const ws = E.weeklySets();
 const total = ws.reduce((a, b) => a + b.sets, 0);
-ok('weekly sets total is 84', total === 84);
+ok('weekly sets total is 74', total === 74);
 ok('muscle order', ws[0].muscle === 'Quads');
 
 /* ------------------------------------------------------ v2: RIR + expand */
-// top of the range with 4+ in reserve -> double step
+// top of the range with 4 in reserve -> still one normal step (no double jump)
 r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [8, 8, 8, 8], rir: 4 }, 1);
-eq('easy2 doubles the step', r.load.w, 85);
-eq('easy2 outcome', r.outcome, 'up2');
+eq('rir 4 does not double the step', r.load.w, 82.5);
+eq('rir 4 outcome is up', r.outcome, 'up');
 // top of the range with 2 in reserve -> normal step
 r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [8, 8, 8, 8], rir: 2 }, 1);
 eq('rir 2 normal step', r.load.w, 82.5);
-// inside the range but easy (3+ in reserve) -> rep target climbs
+// inside the range with 3 in reserve -> the range holds, no rep ratchet
 r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [7, 7, 7, 7], rir: 3 }, 1);
-eq('easy inside range expands', r.outcome, 'expand');
-eq('easy inside range keeps load', r.load.w, 80);
-eq('easy inside range climbs', r.load.climb, 1);
+eq('inside range rir 3 holds', r.outcome, 'hold');
+eq('inside range rir 3 keeps load', r.load.w, 80);
+eq('inside range rir 3 does not climb', r.load.climb, 0);
 // a 10%+ jump climbs the rep target instead of jumping the load (leg curl 2.5 on 20 kg)
 const lr = E.EX.la_slc;
 r = E.advance(lr, { w: 20, misses: 0, climb: 0 }, { w: 20, reps: [12, 12, 12], rir: 2 }, 1);
@@ -196,10 +202,12 @@ for (let i = 0; i < 4; i++) {
 }
 eq('climb capped at three reps', lrl.climb, 0);
 eq('forced jump after cap', lrl.w, 22.5);
-// a set below the bottom with 0 in reserve is a failed attempt: immediate reset
+// a set below the bottom with 0 in reserve is one miss, not an instant reset
 r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [6, 6, 5, 5], rir: 0 }, 1);
-eq('rir 0 short resets at once', r.outcome, 'reset');
-eq('rir 0 short drops load', r.load.w, 72.5);
+eq('rir 0 short counts one miss', r.load.misses, 1);
+eq('rir 0 short holds load', r.load.w, 80);
+r = E.advance(sq, r.load, { w: 80, reps: [6, 6, 5, 5], rir: 0 }, 1);
+eq('second short resets', r.outcome, 'reset');
 // below the bottom with reps left in reserve does not reset straight away
 r = E.advance(sq, { w: 80, misses: 0, climb: 0 }, { w: 80, reps: [6, 6, 5, 5], rir: 2 }, 1);
 eq('short with reserve only counts one miss', r.load.misses, 1);
@@ -210,7 +218,7 @@ const wu = E.warmups(E.EX.la_squat, 100);
 eq('three warm-up sets', wu.length, 3);
 eq('warm-up first 50 percent', [wu[0].kg, wu[0].reps], [50, 6]);
 eq('warm-up last 85 percent', [wu[2].kg, wu[2].reps], [85, 1]);
-ok('warm-ups only on flagged lifts', E.warmups(E.EX.la_sl, 50).length === 0);
+ok('warm-ups only on flagged lifts', E.warmups(E.EX.la_lp, 50).length === 0);
 eq('plate maths 100 kg', E.platesFor(100).plates, [25, 15]);
 eq('plate maths 20 kg bar', E.platesFor(20).plates, []);
 ok('plate maths 61 kg not exact', E.platesFor(61).ok === false);

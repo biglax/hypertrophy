@@ -1,5 +1,5 @@
-import * as E from './engine.js?v=3';
-import * as N from './nutrition.js?v=3';
+import * as E from './engine.js?v=4';
+import * as N from './nutrition.js?v=4';
 
 const KEY = 'hyp_v1';
 
@@ -514,7 +514,10 @@ function bwCardHtml() {
     ${rate != null ? `<div class="bw-hist"><span>trend <b>${rate > 0 ? '+' : ''}${E.fmt(rate)} kg/wk</b></span><span>${list.length} weigh-ins</span></div>` : ''}
     ${list.length ? `<div class="bw-hist">${list
       .slice(-6)
-      .map((e) => `<span>${prettyDate(e.date)} <b>${E.fmt(e.kg)}</b></span>`)
+      .map(
+        (e) =>
+          `<span>${prettyDate(e.date)} <b>${E.fmt(e.kg)}</b><button class="xmini" data-act="bw-del" data-date="${esc(e.date)}" aria-label="Remove weigh-in">×</button></span>`
+      )
       .join('')}</div>` : ''}
   </div>`;
 }
@@ -568,7 +571,13 @@ function weekVolumeHtml() {
       done[ex.muscle] = (done[ex.muscle] || 0) + (en.sets ? en.sets.length : 0);
     }
   }
-  const rows = E.weeklySets()
+  // Plan respects the deload week, so the bars do not look half empty on week 6.
+  const planMap = {};
+  for (const s of E.SESSIONS) {
+    for (const ex of s.exercises) planMap[ex.muscle] = (planMap[ex.muscle] || 0) + E.setsIn(ex, state.week);
+  }
+  const plan = E.weeklySets().map((p) => ({ muscle: p.muscle, sets: planMap[p.muscle] || p.sets }));
+  const rows = plan
     .map((p) => {
       const d = done[p.muscle] || 0;
       const pct = Math.min(100, Math.round((d / p.sets) * 100));
@@ -580,9 +589,9 @@ function weekVolumeHtml() {
     })
     .join('');
   const totalDone = Object.values(done).reduce((a, b) => a + b, 0);
-  const totalPlan = E.weeklySets().reduce((a, b) => a + b.sets, 0);
+  const totalPlan = plan.reduce((a, b) => a + b.sets, 0);
   return `<div class="card">
-    <div class="section-label">This week <b>${totalDone}/${totalPlan} sets logged</b></div>
+    <div class="section-label">This week${E.isDeload(state.week) ? ' · deload' : ''} <b>${totalDone}/${totalPlan} sets logged</b></div>
     <div class="vlist">${rows}</div>
   </div>`;
 }
@@ -663,6 +672,7 @@ function progressHtml() {
 /* --------------------------------------------------------------------- fuel */
 
 let fuelUI = null; // open add-food / check-in sheet state
+let fuelDay = null; // the day the Fuel tab is showing, null = today
 
 function bwNow() {
   const list = bwSorted();
@@ -671,6 +681,19 @@ function bwNow() {
 
 function fuelToday() {
   return N.dateKey(new Date());
+}
+
+/** The day being viewed/logged on the Fuel tab (yesterday and back is reachable). */
+function fuelDate() {
+  return fuelDay || fuelToday();
+}
+
+/** Calorie floor: 1.1x Mifflin BMR when age and height are set, else the flat fallback. */
+function calFloor() {
+  const age = +state.cfg.age;
+  const height = +state.cfg.height;
+  if (age >= 14 && height >= 120) return N.bmrFloor(bwNow(), height, age, 'male');
+  return N.CAL_FLOOR;
 }
 
 function mealName(id) {
@@ -688,7 +711,7 @@ function autoSlot() {
 
 function fuelTarget() {
   if (!state.fuel.target) {
-    state.fuel.target = N.startingTarget(bwNow(), state.cfg.goalRate || N.DEFAULT_GOAL_RATE, state.cfg.protein || N.DEFAULT_PROTEIN);
+    state.fuel.target = N.startingTarget(bwNow(), state.cfg.goalRate || N.DEFAULT_GOAL_RATE, state.cfg.protein || N.DEFAULT_PROTEIN, calFloor());
   }
   return state.fuel.target;
 }
@@ -704,7 +727,7 @@ function fuelBarLine(label, val, target, unit) {
 }
 
 function mealBlockHtml(id) {
-  const today = fuelToday();
+  const today = fuelDate();
   const items = N.entriesOn(state.fuel.entries, today, id);
   const tot = N.dayTotals(items, today);
   return `<div class="meal">
@@ -737,7 +760,7 @@ function checkinCardHtml() {
   const due = !last || N.daysBetween(last.date, today) >= 7;
 
   if (calc.ready && due) {
-    const nextKcal = N.targetKcal(calc.exp, state.cfg.goalRate || N.DEFAULT_GOAL_RATE);
+    const nextKcal = N.targetKcal(calc.exp, state.cfg.goalRate || N.DEFAULT_GOAL_RATE, calFloor());
     return `<div class="card">
       <div class="section-label">Check-in <b>ready</b></div>
       <div class="coach-lines">
@@ -746,7 +769,7 @@ function checkinCardHtml() {
         <div class="coach-line"><span>Weight trend</span><b>${calc.trendKgWk > 0 ? '+' : ''}${E.fmt(calc.trendKgWk)} kg/wk${tr ? ` · at ${E.fmt(tr.trend)} kg` : ''}</b></div>
         <div class="coach-line"><span>New target</span><b>${nextKcal.toLocaleString()} kcal${nextKcal !== f.target.kcal ? ` (was ${f.target.kcal.toLocaleString()})` : ' · no change'}</b></div>
       </div>
-      ${calc.partialDays ? `<p class="steps-note">${calc.partialDays} logged day${calc.partialDays === 1 ? '' : 's'} under 800 kcal. Half-logged days pull the estimate down, so log the whole day or skip it.</p>` : ''}
+      ${calc.partialDays ? `<p class="steps-note">${calc.partialDays} day${calc.partialDays === 1 ? '' : 's'} under 800 kcal ${calc.partialDays === 1 ? 'is' : 'are'} excluded from the estimate. Log the whole day or leave it out.</p>` : ''}
       <div class="card-foot"><button class="btn ghost" data-act="checkin-run">Run check-in</button></div>
     </div>`;
   }
@@ -774,16 +797,16 @@ function checkinCardHtml() {
 
 function fuelHtml() {
   const tgt = fuelTarget();
-  const today = fuelToday();
+  const today = fuelDate();
   const t = N.dayTotals(state.fuel.entries, today);
   const left = tgt.kcal - t.kcal;
-  const hit = N.proteinHits(state.fuel.entries, tgt.p, today, 7);
-  const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const hit = N.proteinHits(state.fuel.entries, tgt.p, fuelToday(), 7);
+  const dateLabel = new Date(N.keyToDate(today).getTime() + 43200000).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
   return `<div class="wrap">
     <div class="top">
       <div class="top-inner">
         <div>
-          <div class="eyebrow">Fuel · ${dateLabel}</div>
+          <div class="eyebrow">Fuel · ${dateLabel}${fuelDay ? ' <button class="mini" data-act="fuel-next">›</button>' : ''} <button class="mini" data-act="fuel-prev">‹</button></div>
           <h1 class="phase-title">${left >= 0 ? `${Math.round(left).toLocaleString()} kcal left` : `${Math.abs(Math.round(left)).toLocaleString()} kcal over`}</h1>
           <div class="phase-sub">protein ${E.fmt(Math.round(t.p))} / ${tgt.p} g · ${t.kcal.toLocaleString()} eaten of ${tgt.kcal.toLocaleString()}</div>
         </div>
@@ -823,7 +846,7 @@ function paintFuelResults() {
   box.innerHTML = `
     ${regs.length ? `<div class="sheet-h">Regulars</div>${regs
       .map(
-        (r) => `<button class="srow" data-act="fuel-regular" data-id="${r.id}"><span class="sname">${esc(r.n)}</span><span class="smac">${r.k} kcal · ${E.fmt(r.p)} P</span></button>`
+        (r) => `<div class="srow-wrap"><button class="srow" data-act="fuel-regular" data-id="${r.id}"><span class="sname">${esc(r.n)}</span><span class="smac">${r.k} kcal · ${E.fmt(r.p)} P</span></button><button class="xmini" data-act="reg-del" data-id="${r.id}" aria-label="Remove regular">×</button></div>`
       )
       .join('')}` : ''}
     <div class="sheet-h">${q ? 'Results' : 'Common foods'}</div>
@@ -950,10 +973,9 @@ function entryId() {
 }
 
 function addEntry(fields) {
-  const today = fuelToday();
   state.fuel.entries.push({
     id: entryId(),
-    date: today,
+    date: fuelDate(),
     slot: fields.slot,
     name: fields.name,
     qty: fields.qty || '',
@@ -970,8 +992,8 @@ function checkinPrompt() {
   const last = state.fuel.checkins[state.fuel.checkins.length - 1] || null;
   const calc = N.expenditureCalc(state, today, last ? last.exp : null);
   if (!calc.ready) return toast('Not enough data yet');
-  const nextKcal = N.targetKcal(calc.exp, state.cfg.goalRate || N.DEFAULT_GOAL_RATE);
-  const newT = N.macrosFor(nextKcal, state.cfg.protein || N.DEFAULT_PROTEIN, bwNow());
+  const nextKcal = N.targetKcal(calc.exp, state.cfg.goalRate || N.DEFAULT_GOAL_RATE, calFloor());
+  const newT = N.macrosFor(nextKcal, state.cfg.protein || N.DEFAULT_PROTEIN);
   fuelUI = { step: 'checkin', calc, newT };
   renderFuelSheet();
 }
@@ -1015,9 +1037,12 @@ function programHtml() {
       <p class="method-note">
         Four sessions: Lower A, Upper A, Lower B, Upper B. Every exercise is a named slot with a weight and a rep range;
         nothing is left as "pick a movement".
-        <b>Double progression:</b> hit the top of the range on every set and the load goes up by the smallest step next time.
-        Inside the range, the load holds. Two sessions below the bottom of the range and that exercise drops 10%.
-        <b>Deload</b> on week ${E.DELOAD_WEEK} of every cycle: half the sets, same weights, RIR 3. Aim for RIR 2 on working sets.
+        <b>Progression:</b> hit the top of the range on every set and the load goes up by the smallest step next time.
+        If that step is more than 10% of the load, the rep target climbs one instead (up to three) before the jump.
+        Inside the range the load holds; two sessions below the bottom and that exercise drops 10%.
+        RIR (reps in reserve on your last set) is logged per lift: aimed at 2, used in the review, not a trigger for changes.
+        <b>Deload</b> on week ${E.DELOAD_WEEK} of every cycle: half the sets, same weights.
+        Swap any lift for an alternate (one session) if a station is taken.
         No deadlifts: posterior chain runs on hip thrust, leg curls, reverse hyper and single-leg leg press.
       </p>
     </div>
@@ -1054,6 +1079,14 @@ function programHtml() {
         <input type="number" inputmode="decimal" step="0.1" data-act="cfg-goal" value="${state.cfg.goal}" placeholder="kg" />
       </div>
       <div class="row">
+        <span class="k">Age<small>Used for the calorie floor (BMR)</small></span>
+        <input type="number" inputmode="numeric" step="1" data-act="cfg-age" value="${state.cfg.age || ''}" placeholder="years" />
+      </div>
+      <div class="row">
+        <span class="k">Height<small>Used for the calorie floor (BMR)</small></span>
+        <input type="number" inputmode="numeric" step="1" data-act="cfg-height" value="${state.cfg.height || ''}" placeholder="cm" />
+      </div>
+      <div class="row">
         <span class="k">Cut rate<small>Target loss per week, set at check-in</small></span>
         <select data-act="cfg-rate">
           ${[0.25, 0.5, 0.75].map((v) => `<option value="${v}" ${(+state.cfg.goalRate || 0.5) === v ? 'selected' : ''}>${v} kg/wk</option>`).join('')}
@@ -1084,7 +1117,7 @@ function programHtml() {
     </div>
     <input type="file" id="importFile" accept="application/json" style="display:none" />
 
-    <p class="foot">HYPERTROPHY · APP v3 · PROGRAM ${E.PROGRAM_VERSION}</p>
+    <p class="foot">HYPERTROPHY · APP v4 · PROGRAM ${E.PROGRAM_VERSION}</p>
   </div>
   ${navHtml()}`;
 }
@@ -1290,7 +1323,7 @@ document.addEventListener('click', (e) => {
     const el = $('bwIn');
     const kg = parseFloat(el && el.value);
     if (!kg || kg < 30 || kg > 250) return toast('Enter a weight in kg');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = N.dateKey(new Date());
     const last = state.bw[state.bw.length - 1];
     if (last && last.date.slice(0, 10) === today) last.kg = Math.round(kg * 10) / 10;
     else state.bw.push({ date: new Date().toISOString(), kg: Math.round(kg * 10) / 10 });
@@ -1307,6 +1340,30 @@ document.addEventListener('click', (e) => {
     save();
     render(true);
     toast('Waist logged');
+    return;
+  }
+  if (act === 'fuel-prev') {
+    fuelDay = N.addDays(fuelDate(), -1);
+    render();
+    return;
+  }
+  if (act === 'fuel-next') {
+    const nx = N.addDays(fuelDate(), 1);
+    fuelDay = nx >= fuelToday() ? null : nx;
+    render();
+    return;
+  }
+  if (act === 'bw-del') {
+    const keep = t.dataset.date;
+    state.bw = (state.bw || []).filter((e) => e.date !== keep);
+    save();
+    render(true);
+    return;
+  }
+  if (act === 'reg-del') {
+    state.fuel.regulars = (state.fuel.regulars || []).filter((r) => r.id !== t.dataset.id);
+    save();
+    paintFuelResults();
     return;
   }
   if (act === 'fuel-add') {
@@ -1387,7 +1444,7 @@ document.addEventListener('click', (e) => {
   if (act === 'fuel-save-confirm') {
     const name = (($('regName') || {}).value || '').trim();
     if (!name) return toast('Name it first');
-    const totals = N.dayTotals(N.entriesOn(state.fuel.entries, fuelToday(), fuelUI.slot), fuelToday());
+    const totals = N.dayTotals(N.entriesOn(state.fuel.entries, fuelDate(), fuelUI.slot), fuelDate());
     state.fuel.regulars = state.fuel.regulars || [];
     state.fuel.regulars.push({ id: 'r' + Date.now(), n: name, k: totals.kcal, p: totals.p, c: totals.c, f: totals.f });
     fuelUI = null;
@@ -1508,7 +1565,14 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (act === 'cfg-rate') {
-    state.cfg.goalRate = parseFloat(t.value) || N.DEFAULT_GOAL_RATE;
+    const oldRate = state.cfg.goalRate || N.DEFAULT_GOAL_RATE;
+    const newRate = parseFloat(t.value) || N.DEFAULT_GOAL_RATE;
+    state.cfg.goalRate = newRate;
+    // Re-price the current target now instead of waiting for the next check-in.
+    const last = state.fuel.checkins[state.fuel.checkins.length - 1] || null;
+    const exp = last ? last.exp : state.fuel.target.kcal + (oldRate * N.ENERGY_PER_KG) / 7;
+    const kcal = N.targetKcal(exp, newRate, calFloor());
+    state.fuel.target = N.macrosFor(kcal, state.cfg.protein || N.DEFAULT_PROTEIN);
     save();
     render(true);
     return;
@@ -1518,10 +1582,19 @@ document.addEventListener('change', (e) => {
     if (v > 0) {
       state.cfg.protein = v;
       const tgt = fuelTarget();
-      state.fuel.target = N.macrosFor(tgt.kcal, v, bwNow());
+      state.fuel.target = N.macrosFor(tgt.kcal, v);
       save();
       render(true);
     }
+    return;
+  }
+  if (act === 'cfg-age' || act === 'cfg-height') {
+    const v = parseFloat(t.value);
+    state.cfg[act === 'cfg-age' ? 'age' : 'height'] = v > 0 ? v : null;
+    const tgt = fuelTarget();
+    state.fuel.target = N.macrosFor(N.targetKcal(tgt.kcal + ((state.cfg.goalRate || N.DEFAULT_GOAL_RATE) * N.ENERGY_PER_KG) / 7, state.cfg.goalRate || N.DEFAULT_GOAL_RATE, calFloor()), state.cfg.protein || N.DEFAULT_PROTEIN);
+    save();
+    render(true);
     return;
   }
 });
@@ -1551,7 +1624,7 @@ function init() {
   if (!Array.isArray(state.fuel.regulars)) state.fuel.regulars = [];
   if (!Array.isArray(state.fuel.checkins)) state.fuel.checkins = [];
   if (!state.fuel.target) {
-    state.fuel.target = N.startingTarget(bwNow(), state.cfg.goalRate, state.cfg.protein);
+    state.fuel.target = N.startingTarget(bwNow(), state.cfg.goalRate, state.cfg.protein, calFloor());
   }
   save();
   render();

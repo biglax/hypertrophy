@@ -112,12 +112,16 @@ ok('smoothing pulls toward previous', smooth.exp > ec.exp && smooth.exp < 3000);
 
 /* targets */
 eq('target from 2750', N.targetKcal(2750, 0.5), 2200);
-eq('floor holds', N.targetKcal(2300, 0.5), 2000);
+eq('floor holds', N.targetKcal(2300, 0.5), 1750);
+eq('explicit floor works', N.targetKcal(2300, 0.5, 2000), 2000);
 eq('slower rate', N.targetKcal(2750, 0.25), 2500);
-eq('macros default', N.macrosFor(2000, 160, 84), { kcal: 2000, p: 160, f: 50, c: 228 });
+eq('macros default', N.macrosFor(2000, 160), { kcal: 2000, p: 160, f: 67, c: 189 });
 eq('macros carbs floor at zero', N.macrosFor(900, 160, 84).c, 0);
-eq('starting target floors at 2000', N.startingTarget(84).kcal, 2000);
+eq('starting target', N.startingTarget(84).kcal, 1950);
 ok('starting protein fixed', N.startingTarget(84).p === 160);
+eq('bmr mifflin', N.bmr(84, 180, 40), 1770);
+eq('bmr floor is 1.1x bmr rounded to 50', N.bmrFloor(84, 180, 40), 1950);
+eq('bmr floor falls back without inputs', N.bmrFloor(84, null, null), N.CAL_FLOOR);
 
 /* protein hits */
 const hits = N.proteinHits(
@@ -132,6 +136,30 @@ const hits = N.proteinHits(
 );
 eq('protein hit day', hits.hit, 1);
 eq('protein logged days', hits.logged, 2);
+
+/* partial days are excluded from the average and the counts */
+const mixed = [];
+for (let i = 1; i <= 21; i++) {
+  const day = N.addDays('2027-01-31', -i);
+  mixed.push({ date: day, kcal: i <= 3 ? 350 : 2200, p: 100 });
+}
+const pmix = N.expenditureCalc({ fuel: { entries: mixed }, bw: bw2 }, '2027-01-31', null);
+eq('partial days excluded from avg', pmix.avgIntake, 2200);
+eq('partial days counted', pmix.partialDays, 3);
+eq('partial days not counted as logged', pmix.loggedDays, 17);
+
+/* stale weigh-in: slope uses the measured span only, no flat tail */
+const stale = [
+  { date: '2027-01-01T06:00:00.000Z', kg: 84 },
+  { date: '2027-01-15T06:00:00.000Z', kg: 83 },
+];
+const ec3 = N.expenditureCalc({ fuel: { entries: makeEntries(21, 2200, '2027-01-23') }, bw: stale }, '2027-01-23', null);
+ok('stale slope not diluted', ec3.ready && Math.abs(ec3.trendKgWk + 0.5) < 0.06);
+ok('too old weigh-in is rejected', N.expenditureCalc({ fuel: { entries: makeEntries(21, 2200, '2027-02-20') }, bw: stale }, '2027-02-20', null).ready === false);
+
+/* thin logging fails the 10-day gate */
+const thinLog = { fuel: { entries: makeEntries(8, 2200, '2027-01-31') }, bw: bw2 };
+ok('8 logged days of 21 not enough', N.expenditureCalc(thinLog, '2027-01-31', null).ready === false);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) {

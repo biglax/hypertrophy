@@ -1,13 +1,10 @@
 // Hypertrophy coach engine: program data and pure progression math.
 // No DOM, no storage. Tests live in tests/selftest.mjs.
 
-export const PROGRAM_VERSION = 'v2';
+export const PROGRAM_VERSION = 'v3';
 
 // RIR-driven progression
 //   easy      -> last set RIR >= EASY_RIR  (rep target climbs, or a double jump at the top)
-export const EASY_RIR = 3;      // inside the range: easy means the rep target climbs by 1
-//   very easy -> last set RIR >= EASY2_RIR at the top of the range: double the load jump
-export const EASY2_RIR = 4;
 export const EXPAND_PCT = 0.1;  // if the next load is >10% up, climb the rep target instead of jumping
 export const MAX_CLIMB = 3;     // at most 3 extra reps before the jump is forced
 
@@ -36,6 +33,10 @@ export const PROGRAM = {
   name: 'Hypertrophy',
   changelog: [
     {
+      v: 'v3',
+      note: 'Volume trimmed 84 to 72 working sets (accessory sets cut, rear delt fly added, chest volume held). Dip swap fixed to a chest movement. Deload now rounds down.',
+    },
+    {
       v: 'v2',
       note: 'RIR-driven progression, rep-range expansion instead of oversized jumps, swap slate per lift, warm-up ramps with plate maths.',
     },
@@ -55,7 +56,7 @@ export const PROGRAM = {
         { id: 'la_ht', name: 'Barbell hip thrust', group: 'Hip thrust', muscle: 'Glutes', sets: 3, lo: 8, hi: 12, inc: 5, rest: 90, pair: 1 },
         { id: 'la_slc', name: 'Seated leg curl', group: 'Leg curl', muscle: 'Hamstrings', sets: 3, lo: 10, hi: 12, inc: 2.5, rest: 75, pair: 1 },
         { id: 'la_lp', name: 'Leg press', group: 'Leg press', muscle: 'Quads', sets: 3, lo: 10, hi: 12, inc: 5, rest: 90, pair: 2 },
-        { id: 'la_cc', name: 'Cable crunch', group: 'Cable crunch', muscle: 'Abs', sets: 3, lo: 12, hi: 15, inc: 2.5, rest: 60, pair: 2 },
+        { id: 'la_cc', name: 'Cable crunch', group: 'Cable crunch', muscle: 'Abs', sets: 2, lo: 12, hi: 15, inc: 2.5, rest: 60, pair: 2 },
       ],
     },
     {
@@ -66,11 +67,11 @@ export const PROGRAM = {
       exercises: [
         { id: 'ua_idp', name: 'Incline DB press', group: 'Incline press', muscle: 'Chest', sets: 4, lo: 6, hi: 8, inc: 2, rest: 150, pair: 0 },
         { id: 'ua_csr', name: 'Chest-supported row', group: 'Row', muscle: 'Back', sets: 3, lo: 8, hi: 12, inc: 5, rest: 90, pair: 1 },
-        { id: 'ua_lr', name: 'DB lateral raise', group: 'Lateral raise', muscle: 'Delts', sets: 4, lo: 12, hi: 15, inc: 1, rest: 60, pair: 1 },
+        { id: 'ua_lr', name: 'DB lateral raise', group: 'Lateral raise', muscle: 'Delts', sets: 3, lo: 12, hi: 15, inc: 1, rest: 60, pair: 1 },
         { id: 'ua_pd', name: 'Lat pulldown', group: 'Pulldown', muscle: 'Back', sets: 3, lo: 8, hi: 12, inc: 5, rest: 90, pair: 2 },
         { id: 'ua_dm', name: 'Dip machine', group: 'Dip', muscle: 'Chest', sets: 3, lo: 10, hi: 12, inc: 5, rest: 90, pair: 2 },
-        { id: 'ua_cc', name: 'Cable curl', group: 'Biceps', muscle: 'Biceps', sets: 4, lo: 10, hi: 12, inc: 2.5, rest: 60, pair: 3 },
-        { id: 'ua_pdn', name: 'Triceps pushdown', group: 'Triceps', muscle: 'Triceps', sets: 3, lo: 10, hi: 12, inc: 2.5, rest: 60, pair: 3 },
+        { id: 'ua_cc', name: 'Cable curl', group: 'Biceps', muscle: 'Biceps', sets: 3, lo: 10, hi: 12, inc: 2.5, rest: 60, pair: 3 },
+        { id: 'ua_pdn', name: 'Triceps pushdown', group: 'Triceps', muscle: 'Triceps', sets: 2, lo: 10, hi: 12, inc: 2.5, rest: 60, pair: 3 },
       ],
     },
     {
@@ -80,11 +81,11 @@ export const PROGRAM = {
       day: 'Wed',
       exercises: [
         { id: 'lb_hs', name: 'Hack squat', group: 'Hack squat', muscle: 'Quads', sets: 4, lo: 6, hi: 8, inc: 5, rest: 180, pair: 0, note: 'No hack squat? Leg press instead.' },
-        { id: 'lb_ht', name: 'Barbell hip thrust', group: 'Hip thrust', muscle: 'Glutes', sets: 4, lo: 6, hi: 8, inc: 5, rest: 90, pair: 1 },
+        { id: 'lb_ht', name: 'Barbell hip thrust', group: 'Hip thrust', muscle: 'Glutes', sets: 3, lo: 6, hi: 8, inc: 5, rest: 90, pair: 1 },
         { id: 'lb_llc', name: 'Lying leg curl', group: 'Leg curl', muscle: 'Hamstrings', sets: 3, lo: 10, hi: 12, inc: 2.5, rest: 75, pair: 1 },
-        { id: 'lb_slp', name: 'Single-leg leg press', group: 'Single leg', muscle: 'Quads', sets: 3, lo: 10, hi: 12, inc: 2.5, rest: 75, pair: 2, perSide: true },
-        { id: 'lb_rh', name: 'Reverse hyper', group: 'Reverse hyper', muscle: 'Glutes', sets: 3, lo: 12, hi: 15, inc: 5, rest: 75, pair: 2 },
-        { id: 'lb_hkr', name: 'Hanging knee raise', group: 'Hanging knee raise', muscle: 'Abs', sets: 3, lo: 12, hi: 15, inc: 0, rest: 60, pair: 0, bw: true },
+        { id: 'lb_slp', name: 'Single-leg leg press', group: 'Single leg', muscle: 'Quads', sets: 2, lo: 10, hi: 12, inc: 2.5, rest: 75, pair: 2, perSide: true },
+        { id: 'lb_rh', name: 'Reverse hyper', group: 'Reverse hyper', muscle: 'Glutes', sets: 2, lo: 12, hi: 15, inc: 5, rest: 75, pair: 2 },
+        { id: 'lb_hkr', name: 'Hanging knee raise', group: 'Hanging knee raise', muscle: 'Abs', sets: 2, lo: 12, hi: 15, inc: 0, rest: 60, pair: 0, bw: true },
       ],
     },
     {
@@ -96,10 +97,11 @@ export const PROGRAM = {
         { id: 'ub_csr', name: 'Chest-supported row', group: 'Row', muscle: 'Back', sets: 4, lo: 6, hi: 8, inc: 5, rest: 150, pair: 0 },
         { id: 'ub_smp', name: 'Machine shoulder press', group: 'Shoulder press', muscle: 'Delts', sets: 3, lo: 8, hi: 12, inc: 5, rest: 90, pair: 1 },
         { id: 'ub_apu', name: 'Assisted pull-up', group: 'Pull-up', muscle: 'Back', sets: 3, lo: 8, hi: 12, inc: 5, rest: 90, pair: 1, invert: true, note: 'Weight is the assist. Top of the range means 5 kg less assist next time.' },
-        { id: 'ub_idp', name: 'Incline DB press', group: 'Incline press', muscle: 'Chest', sets: 3, lo: 8, hi: 12, inc: 2, rest: 90, pair: 2 },
-        { id: 'ub_lr', name: 'DB lateral raise', group: 'Lateral raise', muscle: 'Delts', sets: 4, lo: 12, hi: 15, inc: 1, rest: 60, pair: 2 },
-        { id: 'ub_hc', name: 'Hammer curl', group: 'Hammer curl', muscle: 'Biceps', sets: 4, lo: 10, hi: 12, inc: 2, rest: 60, pair: 3 },
-        { id: 'ub_ohe', name: 'Overhead triceps extension', group: 'Triceps', muscle: 'Triceps', sets: 3, lo: 10, hi: 12, inc: 2.5, rest: 60, pair: 3 },
+        { id: 'ub_idp', name: 'Incline DB press', group: 'Incline press', muscle: 'Chest', sets: 2, lo: 8, hi: 12, inc: 2, rest: 90, pair: 2 },
+        { id: 'ub_lr', name: 'DB lateral raise', group: 'Lateral raise', muscle: 'Delts', sets: 3, lo: 12, hi: 15, inc: 1, rest: 60, pair: 2 },
+        { id: 'ub_rd', name: 'Rear delt fly', group: 'Rear delt', muscle: 'Delts', sets: 2, lo: 12, hi: 15, inc: 2.5, rest: 60, pair: 3 },
+        { id: 'ub_hc', name: 'Hammer curl', group: 'Hammer curl', muscle: 'Biceps', sets: 3, lo: 10, hi: 12, inc: 2, rest: 60, pair: 3 },
+        { id: 'ub_ohe', name: 'Overhead triceps extension', group: 'Triceps', muscle: 'Triceps', sets: 2, lo: 10, hi: 12, inc: 2.5, rest: 60, pair: 0 },
       ],
     },
   ],
@@ -134,7 +136,7 @@ export const ALTS = {
   ua_csr: [{ name: 'Seated cable row', group: 'Seated row', inc: 5 }],
   ua_lr: [{ name: 'Cable lateral raise', group: 'Cable lateral raise', inc: 2.5 }],
   ua_pd: [{ name: 'Assisted pull-up', group: 'Pull-up', inc: 5, invert: true, note: 'Weight is the assist.' }],
-  ua_dm: [{ name: 'Triceps pushdown', group: 'Triceps', inc: 2.5 }],
+  ua_dm: [{ name: 'Machine chest press', group: 'Chest press', inc: 5 }],
   ua_cc: [{ name: 'Incline DB curl', group: 'Incline curl', inc: 2 }],
   ua_pdn: [{ name: 'Overhead triceps extension', group: 'Triceps', inc: 2.5 }],
   lb_hs: [{ name: 'Leg press', group: 'Leg press', inc: 5 }],
@@ -148,6 +150,7 @@ export const ALTS = {
   ub_apu: [{ name: 'Lat pulldown', group: 'Pulldown', inc: 5 }],
   ub_idp: [{ name: 'Flat DB press', group: 'Flat press', inc: 2 }],
   ub_lr: [{ name: 'Cable lateral raise', group: 'Cable lateral raise', inc: 2.5 }],
+  ub_rd: [{ name: 'Reverse pec deck', group: 'Rear delt', inc: 2.5 }],
   ub_hc: [{ name: 'Cable curl', group: 'Biceps', inc: 2.5 }],
   ub_ohe: [{ name: 'Triceps pushdown', group: 'Triceps', inc: 2.5 }],
 };
@@ -189,7 +192,7 @@ export function isDeload(week) {
 /** Sets for this week. Deload week runs half the sets, at least one. */
 export function setsIn(ex, week) {
   if (!isDeload(week)) return ex.sets;
-  return Math.max(1, Math.round(ex.sets / 2));
+  return Math.max(1, Math.floor(ex.sets / 2));
 }
 
 export function weekKey(cycle, week) {
@@ -239,8 +242,6 @@ export function advance(ex, load, entry, week) {
   const reps = entry.reps || [];
   const w = ex.bw ? null : entry.w != null ? entry.w : cur.w != null ? cur.w : null;
   const rir = entry.rir != null && entry.rir !== '' ? +entry.rir : null;
-  const easy = rir != null && rir >= EASY_RIR;
-  const easy2 = rir != null && rir >= EASY2_RIR;
 
   let misses = cur.misses || 0;
   let nextW = w;
@@ -255,15 +256,14 @@ export function advance(ex, load, entry, week) {
     if (ex.inc > 0) {
       if (nextW != null) {
         const rel = ex.invert || !nextW ? 0 : ex.inc / nextW;
-        if (!ex.invert && rel > EXPAND_PCT && nextClimb < MAX_CLIMB) {
+        if (ex.invert && nextW <= 0) {
+          // bodyweight reached on the assist machine: the rep target climbs from here
+          nextClimb += 1;
+          outcome = 'up';
+        } else if (!ex.invert && rel > EXPAND_PCT && nextClimb < MAX_CLIMB) {
           // the next load is too big a jump for this lift: climb the rep target instead
           nextClimb += 1;
           outcome = 'expand';
-        } else if (easy2 && !ex.invert && nextClimb === 0 && rel * 2 <= EXPAND_PCT) {
-          // top of the range with 4+ in reserve: take two steps
-          nextW = roundTo(nextW + ex.inc * 2, ex.inc);
-          nextClimb = 0;
-          outcome = 'up2';
         } else {
           nextW = roundTo(ex.invert ? Math.max(0, nextW - ex.inc) : nextW + ex.inc, ex.inc);
           nextClimb = 0;
@@ -275,8 +275,8 @@ export function advance(ex, load, entry, week) {
       outcome = 'up';
     }
   } else if (short) {
-    // A set below the bottom. Zero in reserve counts double: it was a failed attempt, not a bad day.
-    misses += rir != null && rir <= 0 ? 2 : 1;
+    // A set below the bottom counts as one miss. Two in a row drops the load 10%.
+    misses += 1;
     if (misses >= 2 && ex.inc > 0 && nextW != null) {
       nextW = ex.invert ? roundTo(nextW + ex.inc * 2, ex.inc) : roundTo(nextW * 0.9, ex.inc);
       misses = 0;
@@ -285,11 +285,6 @@ export function advance(ex, load, entry, week) {
     }
   } else {
     misses = 0;
-    // Inside the range but with 3+ in reserve: raise the rep target one instead of waiting.
-    if (easy && nextClimb < MAX_CLIMB && (ex.inc > 0 || ex.bw)) {
-      nextClimb += 1;
-      outcome = 'expand';
-    }
   }
 
   return { load: { w: nextW, misses, climb: nextClimb, last }, outcome };
